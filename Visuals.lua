@@ -62,7 +62,18 @@ local function iterActionButtons(fn)
 end
 
 local function slotSpellID(frameBtn)
-    if frameBtn and type(frameBtn.GetAttribute) == "function" then
+    if not frameBtn then return nil end
+    -- Effective paginated/shapeshift/stance slot first:
+    -- On WoW Forever (16001), ActionButton1..12 keep GetAttribute("action") == 1..12
+    -- even in Bear/Cat/Stance, while frameBtn.action holds the real active slot (e.g. 73..84).
+    local propAction = tonumber(frameBtn.action)
+    if propAction and propAction > 0 then return propAction end
+    if type(ActionButton_CalculateAction) == "function" then
+        local ok, calc = pcall(ActionButton_CalculateAction, frameBtn)
+        local slot = ok and tonumber(calc) or nil
+        if slot and slot > 0 then return slot end
+    end
+    if type(frameBtn.GetAttribute) == "function" then
         local ok, raw = pcall(frameBtn.GetAttribute, frameBtn, "action")
         local slot = ok and tonumber(raw) or nil
         if slot and slot > 0 then return slot end
