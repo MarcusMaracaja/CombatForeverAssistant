@@ -385,7 +385,10 @@ function Hunter:MoveNode(specKey, nodeId, delta)
     if not order then return false end
     order = unpackFn and { unpackFn(order) } or { unpack(order) }
     local idx
-    for i, id in ipairs(order) do if id == nodeId then idx = i break end end
+    for i, id in ipairs(order) do if id == nodeId then
+            idx = i
+            break
+        end end
     if not idx then return false end
     local j = idx + delta
     if j < 1 or j > #order then return false end
@@ -448,7 +451,9 @@ function Hunter:SetNodeOverride(specKey, nodeId, key, value)
         end
         return
     end
-    if not ov then ov = {}; charDb.hunterRotation[specKey][nodeId] = ov end
+    if not ov then
+        ov = {}; charDb.hunterRotation[specKey][nodeId] = ov
+    end
     ov[key] = value
 end
 
@@ -485,6 +490,12 @@ function Hunter:Suggest(spellID, color, asAdditional)
     if asAdditional and self.PendingSuggestion then
         self.PendingSuggestion.additional = self.PendingSuggestion.additional or {}
         table.insert(self.PendingSuggestion.additional, suggestion)
+    elseif self.PendingSuggestion and self.PendingSuggestion.spellID ~= suggestion.spellID then
+        -- Preserve earlier passthrough suggestion (e.g. Rapid Fire) alongside the main suggestion
+        local prev = self.PendingSuggestion
+        suggestion.additional = suggestion.additional or {}
+        table.insert(suggestion.additional, prev)
+        self.PendingSuggestion = suggestion
     else
         local aspect = self.PendingAspectSuggestion
         if aspect and aspect.spellID ~= suggestion.spellID then
@@ -600,19 +611,19 @@ function Hunter:GetSuggestion()
         end
         if petHP < 70 and not mending then
             if self:TryFlash(136, "Utility", function() return true end, "Mend Pet", env,
-                { noEnemy = true, noRange = true, notIfActive = true }) then
+                    { noEnemy = true, noRange = true, notIfActive = true }) then
                 return self.PendingSuggestion
             end
         end
     else
         if not Hunter.PET_IS_DEAD then
             if self:TryFlash(883, "Utility", function() return true end, "Call Pet", env,
-                { noEnemy = true, noRange = true }) then
+                    { noEnemy = true, noRange = true }) then
                 return self.PendingSuggestion
             end
         else
             if self:TryFlash(34497, "Utility", function() return true end, "Revive Pet", env,
-                { noEnemy = true, noRange = true }) then
+                    { noEnemy = true, noRange = true }) then
                 return self.PendingSuggestion
             end
         end
@@ -744,7 +755,8 @@ local function attachHunterEditor()
                 key = "EXTRA",
                 label = Loc("rotation_editor_extra", "Extra"),
                 render = renderAspectsTab,
-                hint = Loc("extra_hint", "Aspectos são independentes da rotação. Marque os que deseja receber; as condições de uso são automáticas."),
+                hint = Loc("extra_hint",
+                    "Aspectos são independentes da rotação. Marque os que deseja receber; as condições de uso são automáticas."),
             },
         },
     })

@@ -312,8 +312,21 @@ P["trap_melee_or_close"] = {
     fn = function(env)
         if not hasActiveEnemy(env) then return false end
         return env.isMelee or env.tooCloseForRanged
+            or (env.targetDistance ~= nil and env.targetDistance <= 8)
     end,
     label = LBL("Trap curta distância", "Trap close range"),
+}
+P["trap_aoe_close"] = {
+    fn = function(env)
+        return P["trap_melee_or_close"].fn(env) and env.isAoE == true
+    end,
+    label = LBL("Armadilha AoE (2+, curta distância)", "AoE trap (2+, close range)"),
+}
+P["trap_st_close"] = {
+    fn = function(env)
+        return P["trap_melee_or_close"].fn(env) and not env.isAoE
+    end,
+    label = LBL("Armadilha alvo único (curta distância)", "Single-target trap (close range)"),
 }
 P["pvp_not_clipped_melee"] = {
     fn = function(env)
