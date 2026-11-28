@@ -1430,7 +1430,7 @@ function addon:IsSpellOnCD(spellID)
     if type(spellID) ~= "number" then return false end
     local knownID = addon.Compat and addon.Compat.ResolveKnownID
         and addon.Compat.ResolveKnownID(spellID) or spellID
-    local ids = {knownID, spellID}
+    local ids = { knownID, spellID }
     local families = addon.Compat and addon.Compat.FamilyOf
     local family = families and (families[knownID] or families[spellID])
     if family then
@@ -1438,38 +1438,61 @@ function addon:IsSpellOnCD(spellID)
             table.insert(ids, id)
         end
     end
-    local now = addon.SafeNumber(GetTime(), 0)
+    local now = addon.SafeNumber(GetTime(), 0) or 0
     for _, id in ipairs(ids) do
-        -- C_Spell.GetSpellCooldownDuration (objeto com GetRemainingDuration)
-        if C_Spell and type(C_Spell.GetSpellCooldownDuration) == "function" then
-            local ok, obj = pcall(C_Spell.GetSpellCooldownDuration, id, true)
-            if ok and obj and type(obj.GetRemainingDuration) == "function" then
-                local ok2, remaining = pcall(obj.GetRemainingDuration, obj)
-                remaining = addon.SafeNumber(remaining, nil)
-                if ok2 and type(remaining) == "number" and remaining > 0.5 then
-                    return true
-                end
-            end
-        end
-        -- C_Spell.GetSpellCooldown (tabela startTime/duration/isActive)
+        -- 1) C_Spell.GetSpellCooldown (tabela startTime/duration/isActive/isOnGCD)
+        --    Ignora GCD (isOnGCD == true ou duration <= 1.5s) para que o brilho NUNCA
+        --    apague e acenda entre habilidades quando o jogador ainda não usou a skill!
         if C_Spell and type(C_Spell.GetSpellCooldown) == "function" then
             local ok, info = pcall(C_Spell.GetSpellCooldown, id)
             if ok and type(info) == "table" then
-                local start = addon.SafeNumber(info.startTime or info.cooldownStartTime or 0, 0)
-                local dur = addon.SafeNumber(info.duration or info.cooldownDuration or 0, 0)
-                local active = info.isActive
-                -- Se o cliente reporta isActive=true, a spell está em cooldown
-                -- mesmo que startTime/duration sejam secretos no Forever.
-                if active == true then
+                local onGCD = addon.SafeBoolean and addon.SafeBoolean(info.isOnGCD, nil)
+                local rawStart = info.startTime
+                if rawStart == nil then rawStart = info.cooldownStartTime end
+                local rawDur = info.duration
+                if rawDur == nil then rawDur = info.cooldownDuration end
+                local start = addon.SafeNumber(rawStart, nil)
+                local dur = addon.SafeNumber(rawDur, nil)
+                local active = addon.SafeBoolean and addon.SafeBoolean(info.isActive, nil)
+                    or (type(info.isActive) == "boolean" and not (_G.issecretvalue and issecretvalue(info.isActive)) and info.isActive or nil)
+
+                if onGCD == true then
+                    -- Apenas Global Cooldown (1,5s) — não é cooldown real da habilidade
+                elseif dur ~= nil then
+                    -- Duração legível: só considera em cooldown se for maior que GCD (> 1.5s)
+                    if dur > 1.5 and start ~= nil and start > 0 then
+                        local timeLeft = start + dur - now
+                        if timeLeft > 0.35 then return true end
+                    end
+                elseif active == true then
+                    -- Fallback quando startTime/duration são secretos no Forever:
+                    -- só trata como cooldown real se isActive == true e não for isOnGCD.
                     return true
-                end
-                if type(start) == "number" and type(dur) == "number" and dur > 1.5 then
-                    local timeLeft = start + dur - now
-                    if timeLeft > 0.5 then return true end
                 end
             end
         end
-        -- GetSpellCooldown legado (start, duration)
+        -- 2) C_Spell.GetSpellCooldownDuration (objeto com GetRemainingDuration / GetTotalDuration)
+        if C_Spell and type(C_Spell.GetSpellCooldownDuration) == "function" then
+            local ok, obj = pcall(C_Spell.GetSpellCooldownDuration, id, true)
+            if ok and obj and type(obj.GetRemainingDuration) == "function" then
+                local total
+                if type(obj.GetTotalDuration) == "function" then
+                    local okT, rawT = pcall(obj.GetTotalDuration, obj)
+                    total = okT and addon.SafeNumber(rawT, nil) or nil
+                end
+                local ok2, remaining = pcall(obj.GetRemainingDuration, obj)
+                remaining = ok2 and addon.SafeNumber(remaining, nil) or nil
+                if remaining ~= nil then
+                    if total ~= nil then
+                        if total > 1.5 and remaining > 0.35 then return true end
+                    elseif remaining > 1.5 then
+                        -- Sem total legível: exige > 1.5s para nunca confundir com GCD
+                        return true
+                    end
+                end
+            end
+        end
+        -- 3) GetSpellCooldown legado (start, duration)
         if type(GetSpellCooldown) == "function" then
             local ok, start, duration = pcall(GetSpellCooldown, id)
             start = addon.SafeNumber(start, 0)
@@ -1477,7 +1500,7 @@ function addon:IsSpellOnCD(spellID)
             if ok and type(start) == "number" and type(duration) == "number"
                and duration > 1.5 then
                 local timeLeft = start + duration - now
-                if timeLeft > 0.5 then return true end
+                if timeLeft > 0.35 then return true end
             end
         end
     end
