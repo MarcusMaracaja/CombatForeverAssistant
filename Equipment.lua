@@ -192,13 +192,20 @@ local function genericEnvironment()
     if targetExists then
         local ok, attackable = safeCall(UnitCanAttack, "player", "target")
         env.hasActiveEnemy = ok and attackable == true
-        if type(UnitCastingInfo) == "function" then
-            local castOK, castName = safeCall(UnitCastingInfo, "target")
-            env.targetCasting = castOK and castName ~= nil
+        if type(addon.IsTargetInterruptibleCasting) == "function" then
+            env.targetCasting = addon.IsTargetInterruptibleCasting("target")
+        else
+            if type(UnitCastingInfo) == "function" then
+                local castOK, castName = safeCall(UnitCastingInfo, "target")
+                env.targetCasting = castOK and castName ~= nil
+            end
+            if not env.targetCasting and type(UnitChannelInfo) == "function" then
+                local castOK, castName = safeCall(UnitChannelInfo, "target")
+                env.targetCasting = castOK and castName ~= nil
+            end
         end
-        if not env.targetCasting and type(UnitChannelInfo) == "function" then
-            local castOK, castName = safeCall(UnitChannelInfo, "target")
-            env.targetCasting = castOK and castName ~= nil
+        if type(addon.CountActiveEnemies) == "function" then
+            env.isAoE = addon.CountActiveEnemies(env.hasActiveEnemy) >= 2
         end
         if type(addon.TargetDistance) == "function" then
             local ok, distance = pcall(addon.TargetDistance, addon, "target")

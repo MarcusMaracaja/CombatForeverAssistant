@@ -157,10 +157,13 @@ end
 addon.PressSuppress = {}
 
 function addon.OnSpinPressed(button)
-    if not button or not button.GetAttribute then return end
-    local action = button:GetAttribute("action")
-    if not action then return end
-    local actionType, id = GetActionInfo(tonumber(action) or action)
+    if not button then return end
+    local action = tonumber(button.action)
+    if (not action or action <= 0) and type(button.GetAttribute) == "function" then
+        action = tonumber(button:GetAttribute("action"))
+    end
+    if not action or action <= 0 then return end
+    local actionType, id = GetActionInfo(action)
     if actionType == "spell" and id then
         local name = addon.Compat and addon.Compat.SpellName and addon.Compat.SpellName(id)
         if name then
