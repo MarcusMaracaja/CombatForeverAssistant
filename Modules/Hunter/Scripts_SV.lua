@@ -28,7 +28,7 @@ Hunter.HunterMeleeNodes = {
 Hunter.RotationSpecs.SV = {
     title = "Survival",
     nodes = addon:ConcatCommonNodes(Hunter.HunterMeleeNodes, {
-        { id = "deterrence",    spellID = 19263, name = "Deterrence",    color = "Defensive", condition = "pvp_hp30" },
+        { id = "deterrence",    spellID = 19263, name = "Deterrence",    color = "Defensive", condition = "pvp_melee_combat", opts = { noEnemy = true, noRange = true }, passthrough = true },
         { id = "scatter_shot",  spellID = 19503, name = "Scatter Shot",  color = "Interrupt", condition = "enemy_interruptible_not_cc" },
         { id = "rapid_fire",    spellID = 3045,  name = "Rapid Fire",    color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
         { id = "viper_sting",   spellID = 3034,  name = "Viper Sting",   color = "Utility",   condition = "viper_pvp_mana" },

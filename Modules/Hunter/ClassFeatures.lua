@@ -343,12 +343,24 @@ P["melee_enemy_interruptible"] = {
     end,
     label = LBL("Melee, alvo conjurando", "Melee, target casting"),
 }
-P["pvp_hp30"] = {
+P["pvp_melee_combat"] = {
     fn = function(env)
-        if not env.isPvP then return false end
-        local hp = env.myHP or 100
-        if hp >= 30 then return false end
+        if not (env.isPvP and env.inCombat and hasActiveEnemy(env)) then return false end
+        if not (env.isMelee or env.tooCloseForRanged) then return false end
         return not addon.HasFamilyBuff("player", "Deterrence")
     end,
-    label = LBL("PvP, HP < 30%", "PvP, HP < 30%"),
+    label = LBL("PvP em combate melee", "PvP in melee combat"),
+}
+P["pvp_hp30"] = {
+    fn = function(env)
+        if not (env.isPvP and env.inCombat) then return false end
+        if env.myHP ~= nil and env.myHP < 100 then
+            if env.myHP >= 30 then return false end
+        else
+            -- HP é secret no Forever: fallback para combate melee em PvP
+            if not (hasActiveEnemy(env) and (env.isMelee or env.tooCloseForRanged)) then return false end
+        end
+        return not addon.HasFamilyBuff("player", "Deterrence")
+    end,
+    label = LBL("PvP em combate melee", "PvP in melee combat"),
 }
