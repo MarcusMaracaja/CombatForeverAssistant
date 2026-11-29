@@ -7,12 +7,16 @@ local _, addon = ...
 local Hunter = addon.modules.HUNTER
 local L = addon.L
 
+local ASPECT_RUN_DELAY = 10
+local outOfCombatAspectAt = 0
+
 -- ---------------------------------------------------------------------------
--- Tracking frame (beliefs & pet death tracking)
+-- Tracking frame (beliefs, pet death & post-combat run-aspect timer)
 -- ---------------------------------------------------------------------------
 local trackerFrame = CreateFrame("Frame", "CombatForeverAssistantHunterTracker", UIParent)
 trackerFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 trackerFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+trackerFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 trackerFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 trackerFrame:RegisterEvent("UNIT_PET")
 trackerFrame:RegisterEvent("UNIT_DIED")
@@ -29,8 +33,12 @@ trackerFrame:SetScript("OnEvent", function(_, event, ...)
         Hunter.SerpentStingBelief = { slot = 0, applied = false, expires = 0 }
         Hunter.WingClipBelief = { slot = 0, applied = false, expires = 0 }
         Hunter.PET_IS_DEAD = false
+        outOfCombatAspectAt = 0
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        outOfCombatAspectAt = 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         Hunter.PET_IS_DEAD = false
+        outOfCombatAspectAt = (addon.SafeNumber(GetTime(), 0) or 0) + ASPECT_RUN_DELAY
     elseif event == "UNIT_PET" then
         local unit = ...
         if type(unit) == "string" and addon.UnitIsSame(unit, "player") then
@@ -278,7 +286,12 @@ end
 
 function Hunter:ManageAspects(env)
     -- Out of combat: Cheetah solo / Pack in group (never in PvP/arena)
+    -- Only suggest run aspects 10s after leaving the last combat.
     if not isGroupInCombat() then
+        local tNow = addon.SafeNumber(GetTime(), 0) or 0
+        if tNow < outOfCombatAspectAt then
+            return nil
+        end
         if not addon.IsPvPEnvironment(env) then
             local numParty = groupCount(GetNumPartyMembers)
             local numRaid = groupCount(GetNumRaidMembers)
@@ -481,6 +494,26 @@ Hunter.TickFlashUsed = nil
 Hunter.PendingSuggestion = nil
 Hunter.PendingAspectSuggestion = nil
 
+local function appendAdditionalUnique(target, extra)
+    if not target or not extra or target.spellID == extra.spellID then return end
+    target.additional = target.additional or {}
+    for _, existing in ipairs(target.additional) do
+        if existing.spellID == extra.spellID then return end
+    end
+    table.insert(target.additional, extra)
+end
+
+local function mergeAdditional(dst, src)
+    if not dst or not src then return end
+    if src.additional then
+        for _, item in ipairs(src.additional) do
+            appendAdditionalUnique(dst, item)
+        end
+        src.additional = nil
+    end
+    appendAdditionalUnique(dst, src)
+end
+
 function Hunter:Suggest(spellID, color, asAdditional)
     if self.TickFlashUsed then return false end
     self.TickFlashUsed = true
@@ -488,22 +521,17 @@ function Hunter:Suggest(spellID, color, asAdditional)
         and addon.Compat.HighestKnownSpellID(spellID) or spellID
     local suggestion = { spellID = knownID or spellID, color = color or "Utility" }
     if asAdditional and self.PendingSuggestion then
-        self.PendingSuggestion.additional = self.PendingSuggestion.additional or {}
-        table.insert(self.PendingSuggestion.additional, suggestion)
+        appendAdditionalUnique(self.PendingSuggestion, suggestion)
     elseif self.PendingSuggestion and self.PendingSuggestion.spellID ~= suggestion.spellID then
-        -- Preserve earlier passthrough suggestion (e.g. Rapid Fire) alongside the main suggestion
+        -- Preserve all earlier passthrough suggestions (traps, Raptor, Counterattack, Mongoose, Mark, Rapid Fire)
         local prev = self.PendingSuggestion
-        suggestion.additional = suggestion.additional or {}
-        table.insert(suggestion.additional, prev)
+        mergeAdditional(suggestion, prev)
         self.PendingSuggestion = suggestion
     else
-        local aspect = self.PendingAspectSuggestion
-        if aspect and aspect.spellID ~= suggestion.spellID then
-            aspect.additional = { suggestion }
-            self.PendingSuggestion = aspect
-        else
-            self.PendingSuggestion = suggestion
-        end
+        self.PendingSuggestion = suggestion
+    end
+    if self.PendingAspectSuggestion then
+        appendAdditionalUnique(self.PendingSuggestion, self.PendingAspectSuggestion)
     end
     return true
 end
@@ -578,10 +606,10 @@ function Hunter:GetSuggestion()
     -- Aspect is a parallel hint; keep evaluating the combat rotation this tick.
     self.PendingAspectSuggestion = self:ManageAspects(env)
 
-    -- Hunter's Mark
+    -- Hunter's Mark: stays lit in parallel until applied to the target (never blocks combat skills)
     if env.hasActiveEnemy and not Hunter.IsMarkedByUs() and not Hunter.IsMarked("target") then
-        if self:TryFlash(1130, "Utility", function() return true end, "Hunter's Mark", env) then
-            return self.PendingSuggestion
+        if self:TryFlash(1130, "Utility", function() return true end, "Hunter's Mark", env, nil, true) then
+            self.TickFlashUsed = nil
         end
     end
 

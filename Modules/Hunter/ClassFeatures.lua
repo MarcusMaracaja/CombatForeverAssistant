@@ -328,6 +328,15 @@ P["trap_st_close"] = {
     end,
     label = LBL("Armadilha alvo único (curta distância)", "Single-target trap (close range)"),
 }
+P["trap_st_or_no_explosive"] = {
+    fn = function(env)
+        if not P["trap_melee_or_close"].fn(env) then return false end
+        if not env.isAoE then return true end
+        local knowsExplosive = addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(13813)
+        return knowsExplosive ~= true
+    end,
+    label = LBL("Armadilha alvo único (ou AoE sem Explosiva)", "Single-target trap (or AoE without Explosive)"),
+}
 P["pvp_not_clipped_melee"] = {
     fn = function(env)
         if not (env.tooCloseForRanged or env.isMelee) then return false end

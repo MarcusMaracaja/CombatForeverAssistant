@@ -10,18 +10,20 @@ local Hunter = addon.modules.HUNTER
 Hunter.RotationModuleName = "CombatForeverAssistant"
 Hunter.RotationSpecs = Hunter.RotationSpecs or {}
 
--- A ordem é intencional: Chute de Moa (CD 8s) tem prioridade máxima em melee;
--- Contra-ataque é reativo; Armadilha Explosiva (AoE) e Imolante (single) entram
--- antes de Mangusto/Raptor para dispararem sempre que disponíveis fora de CD.
+-- A ordem é intencional:
+--   * Golpe do Raptor (fora do GCD), Contra-ataque, Mordida do Mangusto e Armadilhas
+--     usam passthrough = true para brilharem em paralelo até serem usados!
+--   * Armadilha Explosiva (AoE) e Imolante (alvo único, ou AoE se não aprendeu Explosiva)
+--     brilham ao mesmo tempo que as demais habilidades melee.
 Hunter.HunterMeleeNodes = {
     { id = "disengage",       spellID = 781,     name = "Disengage",       color = "Defensive", condition = "dead_zone_not_melee" },
-    { id = "strider_kick",    spellID = 1317257, name = "Chute de Moa",    color = "Damage",    condition = "melee_only",     opts = { noRange = true } },
-    { id = "counterattack",   spellID = 19306,   name = "Counterattack",   color = "Damage",    condition = "melee_or_close", opts = { noRange = true, notIfActive = true } },
-    { id = "freezing_trap",   spellID = 1499,    name = "Freezing Trap",   color = "Interrupt", condition = "melee_enemy_interruptible", opts = { noEnemy = true, noRange = true } },
-    { id = "explosive_trap",  spellID = 13813,   name = "Explosive Trap",  color = "AoE",       condition = "trap_aoe_close",            opts = { noEnemy = true, noRange = true } },
-    { id = "immolation_trap", spellID = 13795,   name = "Immolation Trap", color = "Damage",    condition = "trap_st_close",             opts = { noEnemy = true, noRange = true } },
-    { id = "mongoose_bite",   spellID = 1495,    name = "Mongoose Bite",   color = "Damage",    condition = "melee_only",     opts = { noRange = true } },
-    { id = "raptor_strike",   spellID = 2973,    name = "Raptor Strike",   color = "Damage",    condition = "melee_only",     opts = { noRange = true, notIfActive = true } },
+    { id = "raptor_strike",   spellID = 2973,    name = "Raptor Strike",   color = "Damage",    condition = "melee_only",                opts = { noRange = true, notIfActive = true }, passthrough = true },
+    { id = "counterattack",   spellID = 19306,   name = "Counterattack",   color = "Damage",    condition = "melee_or_close",            opts = { noRange = true, notIfActive = true }, passthrough = true },
+    { id = "mongoose_bite",   spellID = 1495,    name = "Mongoose Bite",   color = "Damage",    condition = "melee_only",                opts = { noRange = true },                     passthrough = true },
+    { id = "freezing_trap",   spellID = 1499,    name = "Freezing Trap",   color = "Interrupt", condition = "melee_enemy_interruptible", opts = { noEnemy = true, noRange = true },     passthrough = true },
+    { id = "explosive_trap",  spellID = 13813,   name = "Explosive Trap",  color = "AoE",       condition = "trap_aoe_close",            opts = { noEnemy = true, noRange = true },     passthrough = true },
+    { id = "immolation_trap", spellID = 13795,   name = "Immolation Trap", color = "Damage",    condition = "trap_st_or_no_explosive",   opts = { noEnemy = true, noRange = true },     passthrough = true },
+    { id = "strider_kick",    spellID = 1317257, name = "Chute de Moa",    color = "Damage",    condition = "melee_only",                opts = { noRange = true } },
     { id = "wing_clip",       spellID = 2974,    name = "Wing Clip",       color = "Interrupt", condition = "pvp_not_clipped_melee" },
 }
 
