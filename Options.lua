@@ -60,31 +60,42 @@ local function createPanel()
     end
     frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     frame:SetFrameStrata("HIGH")
-    frame:SetAlpha(0.85)
+    frame:SetAlpha(0.96)
     frame:EnableMouse(true)
-    applyBackdrop(frame, BG[1], BG[2], BG[3], BG[4])
-    -- belt-and-suspenders: explicit solid background (works even if the
-    -- client's backdrop path silently no-ops)
-    local solidBg = frame:CreateTexture(nil, "BACKGROUND")
-    solidBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-    solidBg:SetVertexColor(BG[1], BG[2], BG[3], 1)
-    solidBg:SetAllPoints()
 
-    local artBg = frame:CreateTexture(nil, "BORDER")
-    artBg:SetTexture("Interface\\AddOns\\" .. addonName .. "\\Textures\\CombatForeverAssistant_Background.tga")
-    artBg:SetSize(PANEL_W - 32, (PANEL_W - 32) * 768 / 1408)
-    artBg:SetPoint("CENTER", frame, "CENTER", 0, -12)
-    artBg:SetTexCoord(0, 1, 116 / 512, 395 / 512)
-    artBg:SetAlpha(0.68)
-    local function updateArtSize(width, height)
-        local artWidth = math.min(width - 32, (height - 60) * 1408 / 768)
-        artWidth = math.max(1, artWidth)
-        artBg:SetSize(artWidth, artWidth * 768 / 1408)
+    local function getRaceTheme()
+        if addon.Theme and type(addon.Theme.GetRaceInfo) == "function" then
+            return addon.Theme.GetRaceInfo()
+        end
+        return {
+            key = "Default",
+            crest = "Interface\\AddOns\\" .. addonName .. "\\Textures\\CombatForeverAssistant_Background.tga",
+            accent = ORANGE,
+        }
     end
-    frame:SetScript("OnSizeChanged", function(_, width, height)
-        updateArtSize(width, height)
-    end)
-    updateArtSize(panelWidth, panelHeight)
+    local raceTheme = getRaceTheme()
+    local accent = raceTheme.accent or ORANGE
+
+    if addon.Theme and type(addon.Theme.ApplyBackdrop) == "function" then
+        addon.Theme.ApplyBackdrop(frame, accent, 0.96)
+    else
+        applyBackdrop(frame, BG[1], BG[2], BG[3], BG[4])
+        local solidBg = frame:CreateTexture(nil, "BACKGROUND")
+        solidBg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        solidBg:SetVertexColor(BG[1], BG[2], BG[3], 1)
+        solidBg:SetAllPoints()
+    end
+
+    if addon.Theme and type(addon.Theme.ApplyWatermark) == "function" then
+        addon.Theme.ApplyWatermark(frame, raceTheme.crest, {
+            alpha = 0.24,
+            scale = 0.80,
+            offsetX = math.floor(SIDE_W / 2),
+            offsetY = -16,
+            padX = SIDE_W + 24,
+            padY = 58,
+        })
+    end
 
     if addon.db.posX and addon.db.posY then
         frame:ClearAllPoints()
@@ -124,8 +135,9 @@ local function createPanel()
     -- Title bar
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 14, -12)
-    title:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3], 1)
+    title:SetTextColor(accent[1], accent[2], accent[3], 1)
     title:SetText(L["opt_title"])
+    frame._cfaTitle = title
 
     -- Red close X (always visible; ESC also closes)
     local close = CreateFrame("Button", nil, frame)
@@ -202,6 +214,33 @@ local function createPanel()
         Options.HideHelp()
         if addon.RotationEditor and addon.RotationEditor.HidePicker then addon.RotationEditor.HidePicker() end
     end)
+    if addon.Theme and type(addon.Theme.RegisterRefresh) == "function" then
+        addon.Theme.RegisterRefresh(function()
+            if not frame then return end
+            local rt = getRaceTheme()
+            local ac = rt.accent or ORANGE
+            addon.Theme.ApplyBackdrop(frame, ac, 0.96)
+            addon.Theme.ApplyWatermark(frame, rt.crest, {
+                alpha = 0.24,
+                scale = 0.80,
+                offsetX = math.floor(SIDE_W / 2),
+                offsetY = -16,
+                padX = SIDE_W + 24,
+                padY = 58,
+            })
+            if frame._cfaTitle then
+                frame._cfaTitle:SetTextColor(ac[1], ac[2], ac[3], 1)
+            end
+            for _, mark in ipairs(gripMarks) do
+                mark:SetVertexColor(ac[1], ac[2], ac[3], 0.65)
+            end
+            refreshTabButtons()
+            addon.Theme.StyleTree(frame)
+        end)
+    end
+    if addon.Theme and type(addon.Theme.StyleTree) == "function" then
+        addon.Theme.StyleTree(frame)
+    end
     tinsert(UISpecialFrames, "CFA_OptionsFrame")
     return frame
 end
@@ -257,18 +296,20 @@ local function refreshTabButtons()
     if tabs.consumables then order[#order + 1] = "consumables" end
     table.insert(order, "about")
 
+    local raceAccent = (addon.Theme and addon.Theme.GetRaceInfo and addon.Theme.GetRaceInfo().accent) or ORANGE
     for i, id in ipairs(order) do
         local b = tabButtons[id] or makeTabButton(id, i)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", frame.sidebar, "TOPLEFT", 0, -(i - 1) * 32)
         b.txt:SetText(tabs[id] and tabs[id].title or id)
         if currentTab == id then
-            b.bg:SetVertexColor(ORANGE[1], ORANGE[2] * 0.45, 0, 0.55)
-            b.txt:SetTextColor(1, 0.9, 0.6, 1)
+            b.bg:SetVertexColor(raceAccent[1], raceAccent[2], raceAccent[3], 0.32)
+            b.txt:SetTextColor(1, 0.95, 0.78, 1)
         else
             b.bg:SetVertexColor(0.09, 0.09, 0.09, 0)
-            b.txt:SetTextColor(0.9, 0.9, 0.9, 1)
+            b.txt:SetTextColor(0.92, 0.92, 0.92, 1)
         end
+        if addon.Theme and addon.Theme.StyleFont then addon.Theme.StyleFont(b.txt) end
         b:Show()
     end
     for id, b in pairs(tabButtons) do
@@ -351,6 +392,7 @@ function Options.ShowHelp(anchorBtn, titleText, bodyText)
     p:SetHeight(math.max(90, math.min(460, textHeight + 52)))
     p:ClearAllPoints()
     p:SetPoint("TOPRIGHT", anchorBtn, "BOTTOMRIGHT", 0, -4)
+    if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(p) end
     p:Raise()
     p:Show()
 end
@@ -456,6 +498,7 @@ local function getContentFrame(id)
         contentFrames[id] = f
         local tab = tabs[id]
         if tab and tab.build then tab.build(f) end
+        if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(f) end
     end
     return contentFrames[id]
 end
@@ -468,6 +511,7 @@ function Options.SelectTab(id)
     for otherId, f in pairs(contentFrames) do f:Hide() end
     local f = getContentFrame(id)
     f:Show()
+    if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(f) end
     refreshTabButtons()
 end
 

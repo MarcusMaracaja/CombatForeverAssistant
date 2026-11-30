@@ -10,6 +10,7 @@
 
 Locales.lua
 Core.lua
+Shared\Theme.lua
 LibraryBuffs.lua
 Visuals.lua
 KeyButton.lua

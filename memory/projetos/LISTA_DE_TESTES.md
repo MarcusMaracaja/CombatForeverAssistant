@@ -295,3 +295,38 @@ Checklist mantida a cada implementação para validação posterior no cliente *
 
 ### Se algo não funcionar como esperado
 - Em grupo ou solo (modo *Sempre Healer*), rode `/cfa heal` e `/cfa priest` e cole a saída aqui (principalmente as linhas `ui=[...]` e `hp=...(ok=...)` para confirmarmos os nomes exatos dos frames de grupo/raide no seu layout e se a vida dos aliados é legível em combate no Forever).
+
+---
+
+## H-0255 — Tema Dinâmico por Raça (Menu Principal) e Classe (Editor de Rotação) + Contorno nas Fontes (`Shared/Theme.lua`)
+
+### Comandos de diagnóstico e pré-visualização ao vivo no chat
+- `/cfa theme` — imprime no chat a **Raça** e a **Classe** detectadas, os caminhos exatos das texturas `.tga` ativas e as dicas de preview.
+- `/cfa theme race <Raça>` — troca **ao vivo** (sem relogar!) o brasão e a cor de destaque do menu `/cfa` (`Human`, `Dwarf`, `NightElf`, `Gnome`, `Orc`, `Undead`, `Tauren`, `Troll`, `HighOrderSkyborne`, `WindshaperSkyborne`).
+- `/cfa theme class <CLASSE>` — troca **ao vivo** o brasão e a cor de destaque do Editor de Rotação (`WARRIOR`, `PALADIN`, `HUNTER`, `ROGUE`, `PRIEST`, `SHAMAN`, `MAGE`, `WARLOCK`, `DRUID`).
+- `/cfa theme reset` — restaura imediatamente a Raça e Classe reais do personagem.
+
+### Checklist de testes (Visual, Marca d'Água e Legibilidade)
+1. **[ ] Menu Principal (`/cfa`) — Brasão da Raça como marca d'água**
+   - Fazer `/reload`, abrir `/cfa` e conferir o fundo da janela.
+   - Esperado:
+     - Fundo escuro sólido e limpo (sem manchas/ruído da arte antiga);
+     - Brasão correspondente à **Raça do personagem** centralizado na área de conteúdo em transparência suave de marca d'água (`alpha ~0.24`), sem atrapalhar a leitura de checkboxes, sliders ou textos;
+     - Borda, título e aba ativa acompanhando a cor temática da raça;
+     - Ao redimensionar a janela pelo canto inferior direito, o brasão acompanha o tamanho mantendo a proporção.
+2. **[ ] Editor de Rotação — Brasão da Classe como marca d'água**
+   - Clicar em **Abrir editor de rotação** na aba da sua classe.
+   - Esperado:
+     - Fundo escuro limpo com o **Brasão da Classe** em marca d'água sutil aparecendo suavemente por trás das linhas semitransparentes das habilidades;
+     - Título e abas de especialização com a cor da classe;
+     - Todas as linhas, ícones e condições continuam 100% legíveis.
+3. **[ ] Contorno nas fontes (leitura fácil em todas as abas)**
+   - Navegar por **todas as abas** do `/cfa` (Geral, Botão, aba da Classe, Equipamentos, Food/Potions/Itens, Sobre), popup de ajuda **`i`**, Editor de Rotação e picker `[+]`/`[-]`.
+   - Esperado: todas as fontes exibem contorno fino escuro (`OUTLINE` + sombra), garantindo contraste nítido sobre a marca d'água.
+4. **[ ] Teste rápido de todas as raças e classes sem precisar trocar de personagem**
+   - Com o `/cfa` aberto, digitar `/cfa theme race Orc`, `/cfa theme race NightElf`, `/cfa theme race HighOrderSkyborne`, `/cfa theme race WindshaperSkyborne` etc., e confirmar que o brasão troca na hora.
+   - Com o Editor de Rotação aberto, digitar `/cfa theme class WARRIOR`, `/cfa theme class PALADIN`, `/cfa theme class PRIEST` etc., e depois `/cfa theme reset`.
+
+### Se algo não funcionar como esperado
+- Rode `/cfa theme` e cole a saída aqui (especialmente se estiver jogando com alguma raça customizada do WoW Forever cujo token de `UnitRace` precise ser mapeado).
+- **Pendência registrada para a próxima sessão (em casa):** ver `memory/projetos/PENDENCIAS_BRASOES.md` — substituir os 7 brasões de classe vetoriais temporários (`HUNTER`, `ROGUE`, `PRIEST`, `SHAMAN`, `MAGE`, `WARLOCK`, `DRUID`) pela versão pintada no mesmo nível dos 12 já prontos.

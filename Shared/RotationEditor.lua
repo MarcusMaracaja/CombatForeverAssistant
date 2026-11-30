@@ -217,6 +217,7 @@ local function RebuildPickerRows(p, titleText, getItems, afterAction)
     end
     p.child:SetHeight(math.max(1, y))
     p:SetHeight(math.min(400, math.max(64, 34 + y)))
+    if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(p) end
 end
 
 function Editor.ShowPicker(anchorBtn, titleText, getItems, afterAction)
@@ -549,20 +550,28 @@ function Editor.Attach(module, config)
 
     local renderSpec, renderExtra
 
+    local function getClassTheme()
+        if addon.Theme and type(addon.Theme.GetClassInfo) == "function" then
+            return addon.Theme.GetClassInfo(module.classTag)
+        end
+        return { key = tostring(module.classTag or "Default"), crest = nil, accent = ORANGE }
+    end
+
     renderSpec = function(specKey)
         Editor.HidePicker()
         currentSpec = specKey
         currentExtra = nil
+        local ac = (getClassTheme().accent) or ORANGE
         for key, button in pairs(specButtons) do
             local active = key == currentSpec
-            button.bg:SetVertexColor(active and ORANGE[1] or 0.09,
-                active and ORANGE[2] * 0.45 or 0.09, 0, 1)
-            button.label:SetTextColor(active and 1 or 0.9,
-                active and 0.9 or 0.9, active and 0.6 or 0.9, 1)
+            button.bg:SetVertexColor(active and ac[1] or 0.08,
+                active and ac[2] or 0.08, active and ac[3] or 0.08, active and 0.35 or 0.85)
+            button.label:SetTextColor(active and 1 or 0.92,
+                active and 0.96 or 0.92, active and 0.80 or 0.92, 1)
         end
         for _, button in pairs(extraButtons) do
-            button.bg:SetVertexColor(0.09, 0.09, 0.09, 1)
-            button.label:SetTextColor(0.9, 0.9, 0.9, 1)
+            button.bg:SetVertexColor(0.08, 0.08, 0.08, 0.85)
+            button.label:SetTextColor(0.92, 0.92, 0.92, 1)
         end
         for _, row in ipairs(rows) do
             row:Hide()
@@ -586,7 +595,7 @@ function Editor.Attach(module, config)
                 row:SetPoint("TOPRIGHT", scrollChild, "TOPRIGHT", 0, -((index - 1) * 48))
                 row.bg = row:CreateTexture(nil, "BACKGROUND")
                 row.bg:SetTexture("Interface\\Buttons\\WHITE8X8")
-                row.bg:SetVertexColor(0.09, 0.09, 0.09, 1)
+                row.bg:SetVertexColor(0.05, 0.05, 0.05, 0.68)
                 row.bg:SetAllPoints()
 
                 local check = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
@@ -674,6 +683,7 @@ function Editor.Attach(module, config)
         if resetButton then resetButton:Show() end
         hintText:SetText(translate("rotation_editor_toggle_hint",
             "Toggle abilities or move them to change their priority."))
+        if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(scrollChild) end
     end
 
     renderExtra = function(tabKey)
@@ -682,16 +692,17 @@ function Editor.Attach(module, config)
         if not tab then return end
         currentSpec = nil
         currentExtra = tabKey
+        local ac = (getClassTheme().accent) or ORANGE
         for _, b in pairs(specButtons) do
-            b.bg:SetVertexColor(0.09, 0.09, 0.09, 1)
-            b.label:SetTextColor(0.9, 0.9, 0.9, 1)
+            b.bg:SetVertexColor(0.08, 0.08, 0.08, 0.85)
+            b.label:SetTextColor(0.92, 0.92, 0.92, 1)
         end
         for key, b in pairs(extraButtons) do
             local active = key == tabKey
-            b.bg:SetVertexColor(active and ORANGE[1] or 0.09,
-                active and ORANGE[2] * 0.45 or 0.09, 0, 1)
-            b.label:SetTextColor(active and 1 or 0.9,
-                active and 0.9 or 0.9, active and 0.6 or 0.9, 1)
+            b.bg:SetVertexColor(active and ac[1] or 0.08,
+                active and ac[2] or 0.08, active and ac[3] or 0.08, active and 0.35 or 0.85)
+            b.label:SetTextColor(active and 1 or 0.92,
+                active and 0.96 or 0.92, active and 0.80 or 0.92, 1)
         end
         for _, row in ipairs(rows) do
             row:Hide()
@@ -709,10 +720,13 @@ function Editor.Attach(module, config)
         end
         if resetButton then resetButton:Hide() end
         hintText:SetText(tab.hint or "")
+        if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(scrollChild) end
     end
 
     local function createPanel()
         local frameName = "CFA_RotationEditor_" .. tostring(module.classTag or config.storageKey)
+        local classTheme = getClassTheme()
+        local ac = classTheme.accent or ORANGE
         panel = CreateFrame("Frame", frameName, UIParent, "BackdropTemplate")
         panel:SetSize(560, 440)
         panel:SetPoint("CENTER")
@@ -721,12 +735,26 @@ function Editor.Attach(module, config)
         panel:SetMovable(true)
         panel:EnableMouse(true)
         panel:SetClampedToScreen(true)
-        panel:SetAlpha(0.92)
-        applyBackdrop(panel, 0.02, 0.02, 0.02, 1)
-        local solidBg = panel:CreateTexture(nil, "BACKGROUND")
-        solidBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-        solidBg:SetVertexColor(0.02, 0.02, 0.02, 1)
-        solidBg:SetAllPoints()
+        panel:SetAlpha(0.97)
+        if addon.Theme and type(addon.Theme.ApplyBackdrop) == "function" then
+            addon.Theme.ApplyBackdrop(panel, ac, 0.97)
+        else
+            applyBackdrop(panel, 0.02, 0.02, 0.02, 1)
+            local solidBg = panel:CreateTexture(nil, "BACKGROUND")
+            solidBg:SetTexture("Interface\\Buttons\\WHITE8X8")
+            solidBg:SetVertexColor(0.02, 0.02, 0.02, 1)
+            solidBg:SetAllPoints()
+        end
+        if addon.Theme and type(addon.Theme.ApplyWatermark) == "function" and classTheme.crest then
+            addon.Theme.ApplyWatermark(panel, classTheme.crest, {
+                alpha = 0.25,
+                scale = 0.78,
+                offsetX = 0,
+                offsetY = -14,
+                padX = 48,
+                padY = 84,
+            })
+        end
         panel:SetScript("OnHide", function()
             Editor.HidePicker()
             if addon.Options and addon.Options.HideHelp then addon.Options.HideHelp() end
@@ -745,9 +773,10 @@ function Editor.Attach(module, config)
 
         local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
         title:SetPoint("TOPLEFT", panel, "TOPLEFT", 14, -12)
-        title:SetTextColor(ORANGE[1], ORANGE[2], ORANGE[3], 1)
+        title:SetTextColor(ac[1], ac[2], ac[3], 1)
         title:SetText(config.title or (translate("rotation_editor_title", "Rotation editor")
             .. " - " .. tostring(module.classTag or "Class")))
+        panel._cfaTitle = title
 
         local close = CreateFrame("Button", nil, panel)
         close:SetSize(26, 26)
@@ -827,6 +856,32 @@ function Editor.Attach(module, config)
         hintText:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 16)
         hintText:SetPoint("LEFT", resetButton, "RIGHT", 10, 0)
         hintText:SetJustifyH("RIGHT")
+
+        if addon.Theme and type(addon.Theme.RegisterRefresh) == "function" then
+            addon.Theme.RegisterRefresh(function()
+                if not panel then return end
+                local ct = getClassTheme()
+                local newAc = ct.accent or ORANGE
+                addon.Theme.ApplyBackdrop(panel, newAc, 0.97)
+                if ct.crest then
+                    addon.Theme.ApplyWatermark(panel, ct.crest, {
+                        alpha = 0.25,
+                        scale = 0.78,
+                        offsetX = 0,
+                        offsetY = -14,
+                        padX = 48,
+                        padY = 84,
+                    })
+                end
+                if panel._cfaTitle then
+                    panel._cfaTitle:SetTextColor(newAc[1], newAc[2], newAc[3], 1)
+                end
+                if currentSpec then renderSpec(currentSpec)
+                elseif currentExtra then renderExtra(currentExtra) end
+                addon.Theme.StyleTree(panel)
+            end)
+        end
+        if addon.Theme and addon.Theme.StyleTree then addon.Theme.StyleTree(panel) end
     end
 
     local function open()

@@ -10,7 +10,7 @@ local PT = (LOCALE == "ptBR")
 
 local strings = {
     ["addon_loaded"]                  = { en = "Combat Forever Assistant loaded. Type /cfa for options.", pt = "Combat Forever Assistant carregado. Digite /cfa para as opcoes." },
-    ["slash_help"]                    = { en = "Commands: /cfa (options), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap", pt = "Comandos: /cfa (opcoes), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap" },
+    ["slash_help"]                    = { en = "Commands: /cfa (options), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap", pt = "Comandos: /cfa (opcoes), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap" },
     ["status_no_module"]              = { en = "No module is active for your class/spec yet.", pt = "Nenhum modulo ativo para sua classe/spec ainda." },
     ["status_module"]                 = { en = "Active module: %s", pt = "Modulo ativo: %s" },
 

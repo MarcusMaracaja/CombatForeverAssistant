@@ -2231,6 +2231,13 @@ SlashCmdList["COMBATFOREVERASSISTANT"] = function(msg)
         else
             print("|cff44ddff[CFA]|r Módulo Healer indisponível.")
         end
+    elseif msg == "theme" or msg:match("^theme%s+") then
+        local rest = msg:match("^theme%s+(.+)$") or ""
+        if addon.Theme and type(addon.Theme.DebugCommand) == "function" then
+            addon.Theme.DebugCommand(rest)
+        else
+            print("|cff44ddff[CFA]|r Módulo Theme indisponível.")
+        end
     elseif msg == "warrior" then
         local mod = addon.modules and addon.modules.WARRIOR
         if mod and type(mod.DebugRotation) == "function" then
