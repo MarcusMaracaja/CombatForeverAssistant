@@ -365,8 +365,8 @@ function Warrior:GetStatus()
     local specKey, source = self:DetectSpec()
     local title = self.RotationSpecs[specKey] and self.RotationSpecs[specKey].title or specKey
     local enabled = not (addon.db and addon.db.warriorEnabled == false)
-    return string.format("Warrior — %s (%s) — %s", tostring(title), tostring(source),
-        enabled and "ativo" or "desativado")
+    local st = enabled and ((L and L["status_enabled"]) or "enabled") or ((L and L["status_disabled"]) or "disabled")
+    return string.format("Warrior — %s (%s) — %s", tostring(title), tostring(source), st)
 end
 
 function Warrior:DebugRotation()

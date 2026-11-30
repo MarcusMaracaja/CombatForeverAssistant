@@ -491,9 +491,11 @@ function Priest:GetStatus()
     local specKey, source = self:DetectSpec()
     local title = self.RotationSpecs[specKey] and self.RotationSpecs[specKey].title or specKey
     local enabled = not (addon.db and addon.db.priestEnabled == false)
-    local healTag = self:IsHealerModeActive(specKey) and " [HEALER ATIVO]" or (" [heal=" .. self:GetHealMode() .. "]")
-    return string.format("Priest — %s (%s)%s — %s", tostring(title), tostring(source),
-        healTag, enabled and "ativo" or "desativado")
+    local healTag = self:IsHealerModeActive(specKey)
+        and ((L and L["status_healer_active"]) or " [HEALER ACTIVE]")
+        or (" [heal=" .. self:GetHealMode() .. "]")
+    local st = enabled and ((L and L["status_enabled"]) or "enabled") or ((L and L["status_disabled"]) or "disabled")
+    return string.format("Priest — %s (%s)%s — %s", tostring(title), tostring(source), healTag, st)
 end
 
 function Priest:DebugRotation()

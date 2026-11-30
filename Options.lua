@@ -159,7 +159,7 @@ local function createPanel()
         local tabTitle = (tab and tab.title) or tostring(currentTab or "")
         local helpKey = "help_" .. tostring(currentTab or "")
         local body = (tab and tab.helpText) or L[helpKey] or L["help_default"]
-        return tabTitle .. " — " .. (L["info_help_suffix"] or "Ajuda"), body
+        return tabTitle .. " — " .. (L["info_help_suffix"] or "Help"), body
     end)
     infoBtn:SetPoint("RIGHT", close, "LEFT", -6, 0)
 
@@ -296,12 +296,26 @@ local function refreshTabButtons()
     if tabs.consumables then order[#order + 1] = "consumables" end
     table.insert(order, "about")
 
+    local TAB_TITLE_KEYS = {
+        general     = "opt_tab_general",
+        key         = "opt_tab_key",
+        assist      = "assist_tab",
+        hunter      = "hunter_tab",
+        shaman      = "shaman_tab",
+        druid       = "druid_tab",
+        priest      = "priest_tab",
+        warrior     = "warrior_tab",
+        equipment   = "opt_tab_equipment",
+        consumables = "opt_tab_consumables",
+        about       = "opt_tab_about",
+    }
     local raceAccent = (addon.Theme and addon.Theme.GetRaceInfo and addon.Theme.GetRaceInfo().accent) or ORANGE
     for i, id in ipairs(order) do
         local b = tabButtons[id] or makeTabButton(id, i)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", frame.sidebar, "TOPLEFT", 0, -(i - 1) * 32)
-        b.txt:SetText(tabs[id] and tabs[id].title or id)
+        local tKey = TAB_TITLE_KEYS[id]
+        b.txt:SetText((tKey and L[tKey]) or (tabs[id] and tabs[id].title) or id)
         if currentTab == id then
             b.bg:SetVertexColor(raceAccent[1], raceAccent[2], raceAccent[3], 0.32)
             b.txt:SetTextColor(1, 0.95, 0.78, 1)
@@ -386,7 +400,7 @@ function Options.ShowHelp(anchorBtn, titleText, bodyText)
     end
     p.owner = anchorBtn
     p.lastTitle = titleText
-    p.title:SetText(tostring(titleText or "Ajuda"))
+    p.title:SetText(tostring(titleText or L["info_help_suffix"] or "Help"))
     p.body:SetText(tostring(bodyText or L["help_default"] or ""))
     local textHeight = p.body:GetStringHeight() or 80
     p:SetHeight(math.max(90, math.min(460, textHeight + 52)))
@@ -895,8 +909,18 @@ end
 -- ---------------------------------------------------------------------------
 -- General tab
 -- ---------------------------------------------------------------------------
-function buildGeneralTab(parent)
+function buildGeneralTab(host)
+    local parent, setContentHeight = Options.CreateScrollableTab(host)
     local y = -8
+    local accent = (addon.Theme and addon.Theme.GetRaceInfo and addon.Theme.GetRaceInfo().accent) or ORANGE
+
+    local function header(text)
+        local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y)
+        fs:SetTextColor(accent[1], accent[2], accent[3], 1)
+        fs:SetText(text)
+        y = y - 22
+    end
 
     local function checkbox(label, getter, setter)
         local b = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
@@ -907,6 +931,9 @@ function buildGeneralTab(parent)
         b:SetScript("OnClick", function(self) setter(self:GetChecked() and true or false) end)
         local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetPoint("LEFT", b, "RIGHT", 4, 0)
+        fs:SetPoint("RIGHT", parent, "RIGHT", -6, 0)
+        fs:SetJustifyH("LEFT")
+        fs:SetWordWrap(true)
         fs:SetText(label)
         y = y - 26
         return b
@@ -920,6 +947,46 @@ function buildGeneralTab(parent)
         function() return addon.db.showWelcome ~= false end,
         function(v) addon.db.showWelcome = v end)
 
+    y = y - 6
+    header(L["opt_lang_header"])
+    local langRadios = {}
+    local langOrder = {
+        { "auto", L["opt_lang_auto"] },
+        { "enUS", L["opt_lang_en"] },
+        { "ptBR", L["opt_lang_pt"] },
+    }
+    local function refreshLangRadios()
+        local cur = addon.db.language or "auto"
+        for k, btn in pairs(langRadios) do
+            btn:SetChecked(cur == k)
+        end
+    end
+    for _, entry in ipairs(langOrder) do
+        local langKey, langLabel = entry[1], entry[2]
+        langRadios[langKey] = checkbox(langLabel,
+            function() return (addon.db.language or "auto") == langKey end,
+            function()
+                addon.db.language = langKey
+                if type(addon.ApplyLocale) == "function" then
+                    addon.ApplyLocale(langKey)
+                end
+                refreshLangRadios()
+                local disp = (langKey == "enUS" and "English")
+                    or (langKey == "ptBR" and "Português (ptBR)")
+                    or ("Auto (" .. tostring(addon.activeLocale or "enUS") .. ")")
+                print(string.format(L["lang_changed_reload"], disp))
+            end)
+    end
+    refreshLangRadios()
+
+    local langHint = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    langHint:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, y)
+    langHint:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+    langHint:SetJustifyH("LEFT")
+    langHint:SetWordWrap(true)
+    langHint:SetText(L["opt_lang_hint"])
+    y = y - math.max(28, (langHint:GetStringHeight() or 28)) - 10
+
     local save = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     save:SetWidth(140)
     save:SetHeight(24)
@@ -929,19 +996,19 @@ function buildGeneralTab(parent)
         -- SavedVariables are written on logout/reload; this forces user-visible feedback.
         print(L["opt_save_done"])
     end)
+    y = y - 36
+    setContentHeight(-y + 12)
 end
 
 -- ---------------------------------------------------------------------------
--- About tab
+-- About tab (scrollable, detailed Beta overview + Credits)
 -- ---------------------------------------------------------------------------
-function buildAboutTab(parent)
-    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, -8)
-    fs:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, -8)
-    fs:SetJustifyH("LEFT")
-    fs:SetJustifyV("TOP")
-    fs:SetWordWrap(true)
-    local version = "?"
+function buildAboutTab(host)
+    local parent, setContentHeight = Options.CreateScrollableTab(host)
+    local y = -8
+    local accent = (addon.Theme and addon.Theme.GetRaceInfo and addon.Theme.GetRaceInfo().accent) or ORANGE
+
+    local version = "0.5.0-beta"
     local getMetadata = GetAddOnMetadata
     if C_AddOns and type(C_AddOns.GetAddOnMetadata) == "function" then
         getMetadata = C_AddOns.GetAddOnMetadata
@@ -950,7 +1017,64 @@ function buildAboutTab(parent)
         local ok, value = pcall(getMetadata, addonName, "Version")
         if ok and type(value) == "string" and value ~= "" then version = value end
     end
-    fs:SetText(L["about_body"] .. "\n\n" .. L["about_version"] .. ": " .. version)
+
+    local titleFS = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    titleFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y)
+    titleFS:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+    titleFS:SetJustifyH("LEFT")
+    titleFS:SetTextColor(accent[1], accent[2], accent[3], 1)
+    titleFS:SetText(L["opt_title"] .. "  |cff33ff99[" .. (L["about_beta_badge"] or "BETA TEST") .. "]|r")
+    y = y - 24
+
+    local tagFS = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    tagFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y)
+    tagFS:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+    tagFS:SetJustifyH("LEFT")
+    tagFS:SetWordWrap(true)
+    tagFS:SetText(L["about_tagline"] or L["about_body"])
+    y = y - math.max(20, (tagFS:GetStringHeight() or 20)) - 6
+
+    local activeLangLabel = (addon.activeLocale == "ptBR") and "Português (ptBR)" or "English (enUS)"
+    local metaFS = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    metaFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y)
+    metaFS:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+    metaFS:SetJustifyH("LEFT")
+    metaFS:SetWordWrap(true)
+    metaFS:SetText(string.format("%s: |cffffffff%s|r  ·  %s: |cffffffff16001|r  ·  %s: |cffffffff%s|r",
+        L["about_version"] or "Version", version,
+        L["about_interface"] or "Interface",
+        L["about_language"] or "Language", activeLangLabel))
+    y = y - math.max(18, (metaFS:GetStringHeight() or 18)) - 12
+
+    local function addSection(headerText, bodyText)
+        local h = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        h:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y)
+        h:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+        h:SetJustifyH("LEFT")
+        h:SetTextColor(accent[1], accent[2], accent[3], 1)
+        h:SetText(headerText)
+        y = y - 18
+
+        local b = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, y)
+        b:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y)
+        b:SetJustifyH("LEFT")
+        b:SetWordWrap(true)
+        b:SetText(bodyText)
+        local bh = b:GetStringHeight() or 40
+        -- Estimate height safely in case string height hasn't laid out before first show
+        local _, lineBreaks = bodyText:gsub("\n", "")
+        local est = math.max(bh, (lineBreaks + 2) * 14 + math.floor(#bodyText / 52) * 12)
+        y = y - est - 10
+    end
+
+    addSection(L["about_section_what"],     L["about_what_body"])
+    addSection(L["about_section_classes"],  L["about_classes_body"])
+    addSection(L["about_section_features"], L["about_features_body"])
+    addSection(L["about_section_commands"], L["about_commands_body"])
+    addSection(L["about_section_credits"],  L["about_credits_body"])
+
+    setContentHeight(-y + 18)
 end
 
 -- Register built-in tabs eagerly so class modules can rely on Options existing.

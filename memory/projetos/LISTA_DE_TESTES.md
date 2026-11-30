@@ -330,3 +330,24 @@ Checklist mantida a cada implementação para validação posterior no cliente *
 ### Se algo não funcionar como esperado
 - Rode `/cfa theme` e cole a saída aqui (especialmente se estiver jogando com alguma raça customizada do WoW Forever cujo token de `UnitRace` precise ser mapeado).
 - **Pendência registrada para a próxima sessão (em casa):** ver `memory/projetos/PENDENCIAS_BRASOES.md` — substituir os 7 brasões de classe vetoriais temporários (`HUNTER`, `ROGUE`, `PRIEST`, `SHAMAN`, `MAGE`, `WARLOCK`, `DRUID`) pela versão pintada no mesmo nível dos 12 já prontos.
+
+---
+
+## H-0256 — Preparação CurseForge Beta (`v0.5.0-beta`): Bilíngue Automático (EN/ptBR), Seletor de Idioma e Aba "Sobre" Completa
+
+### Comandos de diagnóstico / teste no chat
+- `/cfa lang` — mostra a configuração salva (`auto` / `enUS` / `ptBR`), o idioma ativo e o locale real do cliente (`GetLocale()`).
+- `/cfa lang en` / `/cfa lang pt` / `/cfa lang auto` — alterna o idioma manualmente (aplicar com `/reload` para atualizar todas as abas e módulos).
+
+### Checklist de testes (CurseForge Beta & Bilíngue)
+1. **[ ] Detecção automática de idioma (`auto`)**
+   - No cliente ptBR com opção **Automático**: confirmar que o menu `/cfa`, abas, ajuda **`i`**, Editor de Rotação e `/cfa status` aparecem em Português.
+   - Em cliente não-ptBR (ou simulando com `/cfa lang en` + `/reload`): confirmar que **todas** as abas (`General`, `Button`, `Tab Assistant`, classe, `Equipment`, `Food, Potions, Items`, `About`), botão de ajuda `i`, aba `Healer (Group/Raid)` e `/cfa status` aparecem em **Inglês**.
+2. **[ ] Seletor de idioma na aba Geral (`/cfa`)**
+   - Abrir `/cfa` -> **Geral** -> confirmar que a aba rola suavemente e exibe as 3 opções de **Idioma do addon** (`Automático`, `English`, `Português (ptBR)`).
+   - Trocar para `English`, dar `/reload`, conferir tudo em Inglês; voltar para `Automático` e dar `/reload`.
+3. **[ ] Nova aba "Sobre / About" (Beta Test + Créditos)**
+   - Abrir `/cfa` -> **Sobre** (e também testar em Inglês como **About**).
+   - Confirmar que a aba possui **rolagem**, exibe o selo **`[VERSÃO BETA TESTE]` / `[BETA TEST RELEASE]`**, versão **`0.5.0-beta`**, Interface **`16001`**, Idioma ativo, lista completa das 5 classes (incluindo Priest Healer), recursos principais, comandos `/cfa` e os créditos mencionando **Marcus Maracajá**, **Gemini Pro** e **Inkling 2 Small Free (OpenCode)**.
+4. **[ ] Lista de AddOns (TOC)**
+   - Na tela de seleção de personagem -> botão **AddOns**: confirmar versão `0.5.0-beta`, autor `Marcus Maracajá` e descrição localizada (`Notes-ptBR` em ptBR / `Notes` em inglês).

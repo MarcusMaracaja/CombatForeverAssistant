@@ -1,9 +1,10 @@
 ## Interface: 16001
 ## Title: Combat Forever Assistant
-## Notes: Rotation assistant for WoW Forever: highlights the recommended ability on your action bars. | Assistente de rotacao para o WoW Forever: destaca na barra de acao a habilidade recomendada.
+## Notes: Visual rotation, group healer & consumables assistant for WoW Forever: highlights recommended abilities, injured allies and items without ever clicking or casting for you. (Beta)
+## Notes-ptBR: Assistente visual de rotação, cura em grupo e consumíveis para o WoW Forever: destaca habilidades recomendadas, aliados feridos e itens sem nunca clicar ou conjurar por você. (Beta)
 ## IconTexture: Interface\AddOns\CombatForeverAssistant\Textures\CFA_Minimap.tga
-## Author: Marcus
-## Version: 0.4.7
+## Author: Marcus Maracajá
+## Version: 0.5.0-beta
 ## SavedVariables: CombatForeverAssistantDB
 ## SavedVariablesPerCharacter: CombatForeverAssistantCharDB
 ## DefaultState: Enabled

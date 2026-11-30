@@ -22,6 +22,7 @@ local defaults = {
     keyTextColor = { 1.0, 0.9, 0.3 },
     warnOutdated = true,
     showWelcome = true,
+    language = "auto",          -- "auto" (ptBR->PT, all others->EN) | "enUS" | "ptBR"
     optionsWidth = 520,
     optionsHeight = 420,
     assistSmartTabEnabled = true,
@@ -42,6 +43,9 @@ local function initDB()
         if addon.db[k] == nil then
             addon.db[k] = v
         end
+    end
+    if type(addon.ApplyLocale) == "function" then
+        addon.ApplyLocale(addon.db.language)
     end
 end
 
@@ -2236,7 +2240,26 @@ SlashCmdList["COMBATFOREVERASSISTANT"] = function(msg)
         if addon.Theme and type(addon.Theme.DebugCommand) == "function" then
             addon.Theme.DebugCommand(rest)
         else
-            print("|cff44ddff[CFA]|r Módulo Theme indisponível.")
+            print("|cff44ddff[CFA]|r Theme module unavailable.")
+        end
+    elseif msg == "lang" or msg:match("^lang%s+") then
+        local arg = (msg:match("^lang%s+(%S+)") or ""):lower()
+        if arg == "en" or arg == "enus" or arg == "english" then
+            addon.db.language = "enUS"
+            if addon.ApplyLocale then addon.ApplyLocale("enUS") end
+            print(string.format(L["lang_changed_reload"], "English"))
+        elseif arg == "pt" or arg == "ptbr" or arg == "portugues" then
+            addon.db.language = "ptBR"
+            if addon.ApplyLocale then addon.ApplyLocale("ptBR") end
+            print(string.format(L["lang_changed_reload"], "Português (ptBR)"))
+        elseif arg == "auto" then
+            addon.db.language = "auto"
+            if addon.ApplyLocale then addon.ApplyLocale("auto") end
+            print(string.format(L["lang_changed_reload"], "Auto (" .. tostring(addon.activeLocale or "enUS") .. ")"))
+        else
+            print(string.format("|cff33ff99[CFA]|r Language: setting=%s active=%s (client=%s) — use /cfa lang auto | en | pt",
+                tostring(addon.db.language or "auto"), tostring(addon.activeLocale or "enUS"),
+                tostring(GetLocale and GetLocale() or "enUS")))
         end
     elseif msg == "warrior" then
         local mod = addon.modules and addon.modules.WARRIOR

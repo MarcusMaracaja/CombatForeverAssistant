@@ -5,14 +5,16 @@ local _, addon = ...
 
 addon.L = {}
 
-local LOCALE = GetLocale and GetLocale() or "enUS"
-local PT = (LOCALE == "ptBR")
+local CLIENT_LOCALE = (type(GetLocale) == "function" and GetLocale()) or "enUS"
 
 local strings = {
     ["addon_loaded"]                  = { en = "Combat Forever Assistant loaded. Type /cfa for options.", pt = "Combat Forever Assistant carregado. Digite /cfa para as opcoes." },
-    ["slash_help"]                    = { en = "Commands: /cfa (options), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap", pt = "Comandos: /cfa (opcoes), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap" },
+    ["slash_help"]                    = { en = "Commands: /cfa (options), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa lang [auto|en|pt], /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap", pt = "Comandos: /cfa (opcoes), /cfa status, /cfa debug, /cfa res [spellID], /cfa maul, /cfa items, /cfa heal, /cfa theme, /cfa lang [auto|en|pt], /cfa shaman, /cfa priest, /cfa warrior, /cfa probe, /cfa key, /cfa minimap" },
     ["status_no_module"]              = { en = "No module is active for your class/spec yet.", pt = "Nenhum modulo ativo para sua classe/spec ainda." },
     ["status_module"]                 = { en = "Active module: %s", pt = "Modulo ativo: %s" },
+    ["status_enabled"]                = { en = "enabled", pt = "ativo" },
+    ["status_disabled"]               = { en = "disabled", pt = "desativado" },
+    ["status_healer_active"]          = { en = " [HEALER ACTIVE]", pt = " [HEALER ATIVO]" },
 
     -- Options: window
     ["opt_title"]                     = { en = "Combat Forever Assistant", pt = "Combat Forever Assistant" },
@@ -42,6 +44,12 @@ local strings = {
     ["opt_key_hint"]                  = { en = "Drag the key button to move it.", pt = "Arraste o botao de tecla para move-lo." },
     ["opt_warn_outdated"]             = { en = "Warn about outdated ability ranks on the action bar", pt = "Avisar sobre habilidades desatualizadas na barra de acao" },
     ["opt_show_welcome"]              = { en = "Show welcome messages in chat on login", pt = "Exibir mensagens de boas-vindas no chat ao entrar" },
+    ["opt_lang_header"]               = { en = "Addon language", pt = "Idioma do addon" },
+    ["opt_lang_auto"]                 = { en = "Automatic (Portuguese on ptBR client, English on all others)", pt = "Automático (Português no cliente ptBR, Inglês nos demais)" },
+    ["opt_lang_en"]                   = { en = "English", pt = "English (Inglês)" },
+    ["opt_lang_pt"]                   = { en = "Português (ptBR)", pt = "Português (ptBR)" },
+    ["opt_lang_hint"]                 = { en = "Automatically uses English for non-ptBR clients. If you change the language manually, type /reload to refresh all tabs.", pt = "Usa Inglês automaticamente em clientes que não sejam ptBR. Ao alterar o idioma manualmente, digite /reload para atualizar todas as abas." },
+    ["lang_changed_reload"]           = { en = "|cff33ff99[CFA]|r Language set to %s. Type /reload to apply across all tabs.", pt = "|cff33ff99[CFA]|r Idioma definido para %s. Digite /reload para aplicar em todas as abas." },
     ["opt_single_color"]              = { en = "Use a single highlight color", pt = "Usar uma cor unica de destaque" },
     ["opt_save"]                      = { en = "Save Settings", pt = "Salvar Configuracoes" },
     ["opt_save_done"]                 = { en = "Settings saved.", pt = "Configuracoes salvas." },
@@ -60,8 +68,22 @@ local strings = {
     ["minimap_hidden"]                = { en = "Minimap button hidden.", pt = "Botao do minimapa oculto." },
 
     -- About
-    ["about_body"]                    = { en = "Combat Forever Assistant highlights the ability you should press next, based on your spec, talents, target, resources, range and combat state.\n\nIt never presses keys or casts for you.\n\nAvailable modules: Hunter, Shaman, Druid, Priest (DPS) and Warrior.\n\nCreated by Marcus, with Inkling 2 Small Free (OpenCode) as technology partner.", pt = "O Combat Forever Assistant destaca (/cfa) a habilidade que voce deveria usar a seguir, com base na spec, talentos, alvo, recursos, alcance e estado de combate.\n\nEle nunca aperta a tecla nem conjura por voce.\n\nModulos disponiveis: Hunter, Shaman, Druida, Sacerdote (DPS) e Guerreiro.\n\nCriado por Marcus, com Inkling 2 Small Free (OpenCode) como parceiro de tecnologia." },
-    ["about_version"]                 = { en = "Version", pt = "Versao" },
+    ["about_beta_badge"]              = { en = "BETA TEST RELEASE", pt = "VERSÃO BETA TESTE" },
+    ["about_tagline"]                 = { en = "Visual combat rotation, group healer & consumables assistant for WoW Forever.", pt = "Assistente visual de rotação de combate, curandeiro em grupo e consumíveis para o WoW Forever." },
+    ["about_version"]                 = { en = "Version", pt = "Versão" },
+    ["about_interface"]               = { en = "WoW Forever Interface", pt = "Interface WoW Forever" },
+    ["about_language"]                = { en = "Active Language", pt = "Idioma ativo" },
+    ["about_section_what"]            = { en = "How it works", pt = "Como funciona" },
+    ["about_what_body"]               = { en = "Combat Forever Assistant analyzes your specialization, talents, target, resources, range, buffs/debuffs and combat state to highlight the recommended button on your action bars — and, for healers, outlines the party/raid ally who needs help.\n\nStrictly visual assistance: CFA NEVER presses keys, clicks buttons, changes targets or casts spells for you. You always stay 100% in control.", pt = "O Combat Forever Assistant analisa sua especialização, talentos, alvo, recursos, alcance, buffs/debuffs e estado de combate para destacar o botão recomendado na barra de ações — e, para curandeiros, contorna o aliado do grupo/raide que precisa de ajuda.\n\nAssistência estritamente visual: o CFA NUNCA aperta teclas, clica em botões, troca de alvo ou conjura magias por você. Você sempre fica 100% no controle." },
+    ["about_section_classes"]         = { en = "Supported Classes (Beta)", pt = "Classes suportadas (Beta)" },
+    ["about_classes_body"]            = { en = "- Hunter: Beast Mastery, Marksmanship & Survival (dead zone, aspects, pet utilities, traps)\n- Shaman: Elemental, Enhancement & Restoration (DPS fallback, weapon enchants, shields, totems)\n- Druid: Balance, Feral (Bear Tank & Cat DPS), Restoration + automatic Aquatic Form\n- Priest: Shadow DPS, Discipline & Holy — full Group/Raid Healer with ally portrait highlights\n- Warrior: Arms, Fury & Protection (stance- and rage-aware rotations + shouts)", pt = "- Caçador (Hunter): Feras, Precisão e Sobrevivência (zona morta, aspectos, pet, armadilhas)\n- Xamã (Shaman): Elemental, Aperfeiçoamento e Restauração (fallback DPS, armas, escudos, totens)\n- Druida (Druid): Equilíbrio, Feral (Urso Tank e Gato DPS), Restauração + Forma Aquática automática\n- Sacerdote (Priest): Sombras DPS, Disciplina e Sagrado — Curandeiro completo em Grupo/Raide com contorno no retrato dos aliados\n- Guerreiro (Warrior): Armas, Fúria e Proteção (rotações por postura/raiva + brados)" },
+    ["about_section_features"]        = { en = "Key Features", pt = "Principais recursos" },
+    ["about_features_body"]           = { en = "- Custom Rotation Editor: enable/disable skills, reorder priority (^/v) and customize conditions ([+] / [-]) per character.\n- 5 Highlight Styles + Key Button: Circle, Border, Flame, Lightning and Zoom, plus a floating keybind widget.\n- Dynamic Race & Class Themes: Race Crest watermark in /cfa and Class Crest watermark in the Rotation Editor.\n- Food, Potions & Items + Equipment: highlights best food/water/potions in bags and bars + 19 gear slots.\n- PvP Tab Assistant: smart TAB / SHIFT+TAB targeting enemy players inside battlegrounds.\n- Bilingual (EN / ptBR): automatically displays Portuguese on ptBR clients and English on all other clients.", pt = "- Editor de Rotação personalizado: ative/desative habilidades, reordene prioridades (^/v) e crie condições ([+] / [-]) por personagem.\n- 5 Estilos de Destaque + Botão de Tecla: Círculo, Moldura, Chama, Raio e Zoom, além do indicador flutuante de tecla.\n- Temas Dinâmicos por Raça e Classe: marca d'água com Brasão da Raça no /cfa e Brasão da Classe no Editor de Rotação.\n- Food, Potions, Itens + Equipamentos: destaca a melhor comida/água/poção nas bolsas e barras + 19 slots de gear.\n- Assistente de TAB em PvP: remapeia TAB / SHIFT+TAB para mirar jogadores inimigos em campos de batalha.\n- Bilíngue (EN / ptBR): exibe Português automaticamente em clientes ptBR e Inglês em todos os outros idiomas." },
+    ["about_section_commands"]        = { en = "Useful Slash Commands", pt = "Comandos úteis no chat" },
+    ["about_commands_body"]           = { en = "/cfa (options) · /cfa status · /cfa debug · /cfa items · /cfa heal · /cfa theme · /cfa lang [auto|en|pt] · /cfa key · /cfa minimap", pt = "/cfa (opções) · /cfa status · /cfa debug · /cfa items · /cfa heal · /cfa theme · /cfa lang [auto|en|pt] · /cfa key · /cfa minimap" },
+    ["about_section_credits"]         = { en = "Credits & Production", pt = "Créditos e Produção" },
+    ["about_credits_body"]            = { en = "Created and maintained by Marcus Maracajá.\nDeveloped with AI production assistance from Gemini Pro and Inkling 2 Small Free (OpenCode).\n\nLicense: MIT — Beta Test build. Feedback and bug reports are very welcome on CurseForge and GitHub!", pt = "Criado e mantido por Marcus Maracajá.\nDesenvolvido com apoio na produção de Gemini Pro e Inkling 2 Small Free (OpenCode).\n\nLicença: MIT — Versão Beta Teste. Sugestões e relatos de bugs são muito bem-vindos no CurseForge e no GitHub!" },
+    ["about_body"]                    = { en = "Combat Forever Assistant highlights the ability you should press next, based on your spec, talents, target, resources, range and combat state.\n\nIt never presses keys or casts for you.\n\nAvailable modules: Hunter, Shaman, Druid, Priest (DPS & Healer) and Warrior.\n\nCreated by Marcus Maracajá, with Gemini Pro and Inkling 2 Small Free (OpenCode).", pt = "O Combat Forever Assistant destaca (/cfa) a habilidade que você deveria usar a seguir, com base na spec, talentos, alvo, recursos, alcance e estado de combate.\n\nEle nunca aperta a tecla nem conjura por você.\n\nMódulos disponíveis: Hunter, Shaman, Druida, Sacerdote (DPS e Healer) e Guerreiro.\n\nCriado por Marcus Maracajá, com Gemini Pro e Inkling 2 Small Free (OpenCode)." },
 
     -- Equipment recommendations
     ["equip_hint"]                    = { en = "Choose an item for each slot, add conditions, then place that item on your action bar. CFA only highlights it.", pt = "Escolha um item por slot, adicione condicoes e coloque o item na barra. O CFA apenas destaca o botao." },
@@ -135,6 +157,7 @@ local strings = {
     ["priest_spec_shad"]              = { en = "Shadow (DPS)", pt = "Sombras (DPS)" },
     ["priest_spec_disc"]              = { en = "Discipline (Healer / Smite)", pt = "Disciplina (Healer / Smite)" },
     ["priest_spec_holy"]              = { en = "Holy (Healer)", pt = "Sagrado (Healer)" },
+    ["priest_spec_heal_tab"]          = { en = "Healer (Group/Raid)", pt = "Healer (Grupo/Raide)" },
     ["priest_heal_mode_header"]       = { en = "Group Healer mode", pt = "Modo Curandeiro (Healer)" },
     ["priest_heal_mode_auto"]         = { en = "Automatic (Holy/Discipline in party or raid)", pt = "Automático (Sagrado/Disciplina em grupo ou raide)" },
     ["priest_heal_mode_always"]       = { en = "Always Healer (even solo — great for testing)", pt = "Sempre Healer (inclusive solo — ótimo para testar)" },
@@ -305,7 +328,7 @@ local strings = {
     ["info_btn_tooltip"]              = { en = "Click for help about this tab / window", pt = "Clique para ver para que serve esta aba / janela" },
     ["info_help_suffix"]              = { en = "Help", pt = "Ajuda" },
     ["help_default"]                  = { en = "This section configures options for Combat Forever Assistant. The addon only highlights recommended buttons; you always stay in control.", pt = "Esta seção configura opções do Combat Forever Assistant. O addon apenas destaca os botões recomendados; você sempre continua no controle." },
-    ["help_general"]                  = { en = "General addon settings.\n\n- Outdated rank warning: alerts you in chat on login if any action-bar ability has a lower rank than your spellbook.\n- Welcome messages: toggles the greeting messages printed in chat when logging in or reloading.\n- Save settings: confirms your current preferences (WoW writes SavedVariables on /reload or logout).", pt = "Configurações gerais do addon.\n\n- Aviso de rank desatualizado: avisa no chat ao entrar se alguma habilidade da barra estiver em um rank menor que o do seu livro.\n- Mensagens de boas-vindas: liga ou desliga as mensagens de boas-vindas exibidas no chat ao entrar ou dar /reload.\n- Salvar configurações: confirma suas preferências atuais (o WoW grava em disco no /reload ou ao sair)." },
+    ["help_general"]                  = { en = "General addon settings.\n\n- Outdated rank warning: alerts you in chat on login if any action-bar ability has a lower rank than your spellbook.\n- Welcome messages: toggles the greeting messages printed in chat when logging in or reloading.\n- Addon language: defaults to Automatic (Portuguese on ptBR clients, English on all other clients), or lets you force English / ptBR manually.\n- Save settings: confirms your current preferences (WoW writes SavedVariables on /reload or logout).", pt = "Configurações gerais do addon.\n\n- Aviso de rank desatualizado: avisa no chat ao entrar se alguma habilidade da barra estiver em um rank menor que o do seu livro.\n- Mensagens de boas-vindas: liga ou desliga as mensagens de boas-vindas exibidas no chat ao entrar ou dar /reload.\n- Idioma do addon: padrão Automático (Português no cliente ptBR, Inglês em todos os outros idiomas), ou permite escolher Inglês / Português manualmente.\n- Salvar configurações: confirma suas preferências atuais (o WoW grava em disco no /reload ou ao sair)." },
     ["help_key"]                      = { en = "Visual highlight and Key Button customization.\n\n- Highlight style: choose between Circle, Border, Flame, Lightning or Zoom around the recommended action button.\n- Width & Colors: adjust border thickness and choose either per-function colors (Damage, AoE, Interrupt, Defensive, Utility) or a single custom color.\n- Key Button: floating widget that shows the keybind of the recommended spell. You can lock/drag it, always show it, and adjust size, font, colors and transparency.\n- Test button: flashes a sample button to preview your settings.", pt = "Personalização do destaque visual e do Botão de Tecla.\n\n- Estilo do destaque: escolha entre Círculo, Moldura, Chama, Raio ou Zoom no botão recomendado da barra.\n- Largura e Cores: ajuste a espessura da moldura e use cores por função (Dano, Área, Interrupção, Defensivo, Utilidade) ou uma cor única.\n- Botão de Tecla: janela flutuante que mostra a tecla da habilidade recomendada. Permite travar/arrastar, exibir sempre e ajustar tamanho, fonte, cores e transparência.\n- Testar: faz um destaque de exemplo para conferir o visual." },
     ["help_assist"]                   = { en = "PvP Tab Assistant (SmartTabTarget).\n\n- Automatically remaps TAB and/or SHIFT+TAB to target only enemy PLAYERS while inside PvP battlegrounds.\n- Outside battlegrounds (PvE / open world), TAB works normally.\n- Changes are deferred safely if you are in combat lockdown.", pt = "Assistente de TAB em PvP (SmartTabTarget).\n\n- Remapeia automaticamente TAB e/ou SHIFT+TAB para mirar apenas JOGADORES inimigos dentro de campos de batalha (PvP).\n- Fora de campos de batalha (PvE / mundo aberto), o TAB volta ao comportamento normal.\n- Alterações de tecla aguardam o fim do combate para evitar bloqueio da interface." },
     ["help_hunter"]                   = { en = "Hunter rotation module (BM / MM / SV).\n\n- Enable/disable Hunter recommendations and choose automatic talent detection or manual spec override.\n- Open Rotation Editor: customize priority order (^/v), enable/disable skills, edit conditions (+ / -), test flashes on icons, and configure Aspects in the Extra tab.\n- Handles dead zone (Disengage), melee/ranged transitions, Hunter's Mark, Concussive Shot, pet utilities and racials.", pt = "Módulo de rotação do Caçador (BM / MM / SV).\n\n- Ativa/desativa recomendações do Hunter e permite detecção automática de talentos ou escolha manual da spec.\n- Abrir editor de rotação: reordene prioridades (^/v), ligue/desligue habilidades, edite condições (+ / -), teste o brilho no ícone e configure os Aspectos na aba Extra.\n- Trata zona morta (Fuga), transição melee/ranged, Marca do Caçador, Tiro Concussivo, pet e raciais." },
@@ -319,6 +342,28 @@ local strings = {
     ["help_rotation_editor"]          = { en = "Rotation Editor window (saved per character).\n\n- Spec tabs: switch between your class specializations (and Extra tab for buffs/aspects).\n- Checkbox: enable or disable any individual ability.\n- Click the icon: flashes that ability on your action bar to test it.\n- [+] / [-]: add or remove custom conditions (combat, PvE/PvP, target, range, resource, AoE or special predicates).\n- [^] / [v]: move abilities up or down to change priority order.\n- Reset: restores the default rotation for the selected spec.", pt = "Janela do Editor de Rotação (salvo por personagem).\n\n- Abas de spec: alterne entre as especializações da sua classe (e a aba Extra para buffs/aspectos).\n- Caixa de seleção: liga ou desliga cada habilidade individualmente.\n- Clique no ícone: faz a habilidade piscar na sua barra de ações para testar.\n- [+] / [-]: adiciona ou remove condições personalizadas (combate, PvE/PvP, alvo, alcance, recurso, área ou predicados especiais).\n- [^] / [v]: sobe ou desce a habilidade para mudar a ordem de prioridade.\n- Restaurar: volta a rotação padrão da especialização selecionada." },
 }
 
-for key, pair in pairs(strings) do
-    addon.L[key] = PT and pair.pt or pair.en
+function addon.ApplyLocale(mode)
+    mode = mode or (addon.db and addon.db.language) or "auto"
+    local usePT
+    if mode == "ptBR" or mode == "pt" then
+        usePT = true
+    elseif mode == "enUS" or mode == "en" then
+        usePT = false
+    else
+        usePT = (CLIENT_LOCALE == "ptBR")
+    end
+    addon.isPT = usePT
+    addon.activeLocale = usePT and "ptBR" or "enUS"
+    for key, pair in pairs(strings) do
+        addon.L[key] = usePT and pair.pt or pair.en
+    end
+    return addon.activeLocale
 end
+
+function addon.IsPT()
+    return addon.isPT == true
+end
+
+-- Initial load: uses saved override if SavedVariables are already present, otherwise auto (ptBR -> PT, all others -> EN).
+local savedLang = (type(CombatForeverAssistantDB) == "table" and CombatForeverAssistantDB.language) or "auto"
+addon.ApplyLocale(savedLang)

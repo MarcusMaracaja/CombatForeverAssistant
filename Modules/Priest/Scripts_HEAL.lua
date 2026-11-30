@@ -19,7 +19,7 @@ local Priest = addon.modules.PRIEST
 Priest.RotationSpecs = Priest.RotationSpecs or {}
 
 Priest.RotationSpecs.HEAL = {
-    title = "Healer (Grupo/Raide)",
+    title = (addon.L and addon.L["priest_spec_heal_tab"]) or "Healer (Group/Raid)",
     nodes = {
         {
             id = "heal_resurrection",
