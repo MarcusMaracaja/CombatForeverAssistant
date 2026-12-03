@@ -20,11 +20,14 @@ function KeyButton.InvalidateCache()
 end
 
 local ACTION_BUTTONS = {
-    { buttonPrefix = "ActionButton", bindingPrefix = "ACTIONBUTTON" },
-    { buttonPrefix = "MultiBarBottomLeftButton", bindingPrefix = "MULTIACTIONBAR1BUTTON" },
-    { buttonPrefix = "MultiBarRightButton", bindingPrefix = "MULTIACTIONBAR2BUTTON" },
+    { buttonPrefix = "ActionButton",              bindingPrefix = "ACTIONBUTTON" },
+    { buttonPrefix = "MultiBarBottomLeftButton",  bindingPrefix = "MULTIACTIONBAR1BUTTON" },
+    { buttonPrefix = "MultiBarRightButton",       bindingPrefix = "MULTIACTIONBAR2BUTTON" },
     { buttonPrefix = "MultiBarBottomRightButton", bindingPrefix = "MULTIACTIONBAR3BUTTON" },
-    { buttonPrefix = "MultiBarLeftButton", bindingPrefix = "MULTIACTIONBAR4BUTTON" },
+    { buttonPrefix = "MultiBarLeftButton",        bindingPrefix = "MULTIACTIONBAR4BUTTON" },
+    { buttonPrefix = "MultiBar5Button",           bindingPrefix = "MULTIACTIONBAR5BUTTON" },
+    { buttonPrefix = "MultiBar6Button",           bindingPrefix = "MULTIACTIONBAR6BUTTON" },
+    { buttonPrefix = "MultiBar7Button",           bindingPrefix = "MULTIACTIONBAR7BUTTON" },
 }
 
 local function bindingForButton(button)
@@ -37,6 +40,29 @@ local function bindingForButton(button)
         if index and index >= 1 and index <= 12 then
             local key1, key2 = GetBindingKey(bar.bindingPrefix .. index)
             return key1 or key2
+        end
+    end
+
+    -- ElvUI / Bartender4 / Dominos (LibActionButton-1.0 keyBoundTarget & CLICK bindings)
+    local targetBind = type(button.config) == "table" and button.config.keyBoundTarget or nil
+    if type(targetBind) == "string" and targetBind ~= "" then
+        local k1, k2 = GetBindingKey(targetBind)
+        if k1 or k2 then return k1 or k2 end
+    end
+    local elvBar, elvIdx = name:match("^ElvUI_Bar(%d+)Button(%d+)$")
+    if elvBar and elvIdx then
+        local k1, k2 = GetBindingKey("ELVUIBAR" .. elvBar .. "BUTTON" .. elvIdx)
+        if k1 or k2 then return k1 or k2 end
+    end
+    local ck1, ck2 = GetBindingKey("CLICK " .. name .. ":LeftButton")
+    if ck1 or ck2 then return ck1 or ck2 end
+
+    -- Fallback: read visible HotKey text on custom action-bar addons
+    local hk = button.HotKey or _G[name .. "HotKey"]
+    if hk and type(hk.GetText) == "function" then
+        local ok, txt = pcall(hk.GetText, hk)
+        if ok and type(txt) == "string" and txt ~= "" and txt ~= (_G.RANGE_INDICATOR or "●") then
+            return txt
         end
     end
     return nil

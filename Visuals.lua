@@ -34,6 +34,9 @@ local BUTTON_PATTERNS = {
     "MultiBarBottomRightButton%d+",
     "MultiBarRightButton%d+",
     "MultiBarLeftButton%d+",
+    "MultiBar5Button%d+",
+    "MultiBar6Button%d+",
+    "MultiBar7Button%d+",
     "PetActionButton%d+",
     "ShapeshiftButton%d+",
     "StanceButton%d+",
@@ -52,22 +55,59 @@ local mapDirty = true
 local shownSignature
 
 local function iterActionButtons(fn)
+    local seen = {}
+    local function push(f)
+        if f and not seen[f] then
+            seen[f] = true
+            fn(f)
+        end
+    end
     for _, pattern in ipairs(BUTTON_PATTERNS) do
         local prefix = pattern:match("^(.-)%%d%+$")
         for i = 1, 12 do
-            local f = _G[prefix .. i]
-            if f then fn(f) end
+            push(_G[prefix .. i])
         end
+    end
+    -- ElvUI ActionBars (LibActionButton-1.0)
+    if _G.ElvUI_Bar1Button1 then
+        for bar = 1, 15 do
+            local prefix = "ElvUI_Bar" .. bar .. "Button"
+            if _G[prefix .. "1"] then
+                for i = 1, 12 do push(_G[prefix .. i]) end
+            end
+        end
+        for i = 1, 10 do
+            push(_G["ElvUI_StanceBarButton" .. i])
+            push(_G["ElvUI_PetBarButton" .. i])
+        end
+    end
+    -- Bartender4 (LibActionButton-1.0)
+    if _G.BT4Button1 then
+        for i = 1, 120 do push(_G["BT4Button" .. i]) end
+        for i = 1, 10 do
+            push(_G["BT4StanceButton" .. i])
+            push(_G["BT4PetButton" .. i])
+        end
+    end
+    -- Dominos
+    if _G.DominosActionButton1 then
+        for i = 1, 120 do push(_G["DominosActionButton" .. i]) end
     end
 end
 
 local function slotSpellID(frameBtn)
     if not frameBtn then return nil end
-    -- Effective paginated/shapeshift/stance slot first:
-    -- On WoW Forever (16001), ActionButton1..12 keep GetAttribute("action") == 1..12
-    -- even in Bear/Cat/Stance, while frameBtn.action holds the real active slot (e.g. 73..84).
+    -- LibActionButton-1.0 (ElvUI / Bartender4): _state_action holds the live paginated/stance slot
+    local stateAction = tonumber(frameBtn._state_action)
+    if stateAction and stateAction > 0 then return stateAction end
+    -- Effective paginated/shapeshift/stance slot (Blizzard ActionButton1..12 & Dominos)
     local propAction = tonumber(frameBtn.action)
     if propAction and propAction > 0 then return propAction end
+    if type(frameBtn.CalculateAction) == "function" then
+        local ok, calc = pcall(frameBtn.CalculateAction, frameBtn)
+        local slot = ok and tonumber(calc) or nil
+        if slot and slot > 0 then return slot end
+    end
     if type(ActionButton_CalculateAction) == "function" then
         local ok, calc = pcall(ActionButton_CalculateAction, frameBtn)
         local slot = ok and tonumber(calc) or nil
@@ -123,7 +163,10 @@ local function stanceButtonSpellID(f)
     if not f or type(f.GetName) ~= "function" then return nil end
     local name = f:GetName()
     if type(name) ~= "string" then return nil end
-    local idx = name:match("^StanceButton(%d+)$") or name:match("^ShapeshiftButton(%d+)$")
+    local idx = name:match("^StanceButton(%d+)$")
+        or name:match("^ShapeshiftButton(%d+)$")
+        or name:match("^ElvUI_StanceBarButton(%d+)$")
+        or name:match("^BT4StanceButton(%d+)$")
     if not idx or type(GetShapeshiftFormInfo) ~= "function" then return nil end
     local ok, icon, _, _, spellID = pcall(GetShapeshiftFormInfo, tonumber(idx))
     if not ok then return nil end

@@ -1,0 +1,8 @@
+package-as: CombatForeverAssistant
+
+ignore:
+  - .gitignore
+  - .pkgmeta
+  - CFA_button.jpg
+  - CombatForeverAssistantLOGO.jpg
+  - memory

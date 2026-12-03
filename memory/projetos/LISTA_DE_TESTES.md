@@ -351,3 +351,19 @@ Checklist mantida a cada implementação para validação posterior no cliente *
    - Confirmar que a aba possui **rolagem**, exibe o selo **`[VERSÃO BETA TESTE]` / `[BETA TEST RELEASE]`**, versão **`0.5.0-beta`**, Interface **`16001`**, Idioma ativo, lista completa das 5 classes (incluindo Priest Healer), recursos principais, comandos `/cfa` e os créditos mencionando **Marcus Maracajá**, **Gemini Pro** e **Inkling 2 Small Free (OpenCode)**.
 4. **[ ] Lista de AddOns (TOC)**
    - Na tela de seleção de personagem -> botão **AddOns**: confirmar versão `0.5.0-beta`, autor `Marcus Maracajá` e descrição localizada (`Notes-ptBR` em ptBR / `Notes` em inglês).
+
+---
+
+## H-0258 — Compatibilidade de Barras (ElvUI / Bartender4 / Dominos) + Melhorias CurseForge (`README.md` e `.pkgmeta`)
+
+### Checklist de testes
+1. **[ ] Barras padrão Blizzard + Extras (MultiBar5/6/7) — Regressão**
+   - Fazer `/reload` e confirmar que os destaques na barra, troca de postura/forma (Guerreiro/Druida), supressão ao clicar (`OnSpinPressed`) e Botão de Tecla continuam funcionando perfeitamente.
+2. **[ ] Barras do ElvUI / Bartender4 / Dominos (se usar algum deles)**
+   - Com **ElvUI**, **Bartender4** ou **Dominos** ativo, confirmar que o brilho do CFA aparece corretamente nos botões das barras (`_state_action` / `CalculateAction`), que `StanceBarButton` / `BT4StanceButton` são reconhecidos e que o **Botão de Tecla** exibe corretamente o atalho configurado.
+3. **[ ] Conferência visual no CurseForge após atualizar a página**
+   - Copiar o novo `README.md` para a descrição no CurseForge e conferir:
+     - Zero barras invertidas `\|` nos comandos;
+     - Seção `Português (ptBR)` com tabelas completas iguais às do inglês;
+     - Resumo curto (Short Summary) sem vírgula cortada no final;
+     - Changelog preenchido e prints na aba **Gallery**.

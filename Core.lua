@@ -162,7 +162,7 @@ addon.PressSuppress = {}
 
 function addon.OnSpinPressed(button)
     if not button then return end
-    local action = tonumber(button.action)
+    local action = tonumber(button._state_action) or tonumber(button.action)
     if (not action or action <= 0) and type(button.GetAttribute) == "function" then
         action = tonumber(button:GetAttribute("action"))
     end
