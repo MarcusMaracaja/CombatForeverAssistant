@@ -50,9 +50,9 @@ Druid.RotationSpecs.FER = {
             condition = "cat_needs_rip",       opts = { noRange = true } },
         { id = "ferocious_bite",        spellID = 22568, name = "Ferocious Bite",        color = "Damage",
             condition = "cat_can_bite",        opts = { noRange = true } },
-        { id = "claw",                  spellID = 1082,  name = "Claw",                  color = "Damage",
-            condition = "cat_builder",         opts = { noRange = true } },
         { id = "shred",                 spellID = 5221,  name = "Shred",                 color = "Damage",
+            condition = "cat_shred_behind",    opts = { noRange = true } },
+        { id = "claw",                  spellID = 1082,  name = "Claw",                  color = "Damage",
             condition = "cat_builder",         opts = { noRange = true } },
     },
 }

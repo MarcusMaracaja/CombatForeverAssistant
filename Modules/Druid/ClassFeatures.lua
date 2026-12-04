@@ -422,6 +422,12 @@ P["cat_can_bite"] = {
         return false
     end,
 }
+P["cat_shred_behind"] = {
+    label = LBL("Gato: atrás do alvo (< 5 CP, Retalhar)", "Cat: behind target (< 5 CP, Shred)"),
+    fn = function(env)
+        return inCatEnemy(env) and (env.combo or 0) < 5 and env.canAttackBehind == true
+    end,
+}
 P["cat_builder"] = {
     label = LBL("Gato: gerar pontos de combo (< 5 CP)", "Cat: build combo points (< 5 CP)"),
     fn = function(env)

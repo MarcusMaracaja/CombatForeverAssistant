@@ -203,6 +203,7 @@ function Druid:BuildEnv(specKey)
     local inMelee = hasEnemy and (addon:IsInMeleeRange("target") == true) or false
     local targetCast = hasEnemy and addon.IsTargetInterruptibleCasting("target") or false
     local lostAggro = hasEnemy and (addon.PlayerLostAggro and addon.PlayerLostAggro("target") or false) or false
+    local canAttackBehind = hasEnemy and isCat and (addon.CanUseBehindAttack and addon.CanUseBehindAttack("target") or false) or false
 
     local env = {
         spec = specKey,
@@ -225,6 +226,7 @@ function Druid:BuildEnv(specKey)
         targetCasting = targetCast,
         targetInterruptible = targetCast,
         lostAggro = lostAggro,
+        canAttackBehind = canAttackBehind,
         hasTargetTarget = hasEnemy and UnitExists("targettarget") and true or false,
         targetTargetIsPlayer = hasEnemy and UnitExists("targettarget") and addon.UnitIsSame("targettarget", "player") or
             false,

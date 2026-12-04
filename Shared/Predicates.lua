@@ -95,3 +95,11 @@ P["dead_zone_not_melee"] = {
     end,
     label = LBL("Zona morta", "Dead zone"),
 }
+
+P["can_attack_behind"] = {
+    fn = function(env)
+        if env.canAttackBehind ~= nil then return env.canAttackBehind == true end
+        return hasActiveEnemy(env) and addon.CanUseBehindAttack and addon.CanUseBehindAttack("target") or false
+    end,
+    label = LBL("Atrás do alvo (costas)", "Behind target"),
+}

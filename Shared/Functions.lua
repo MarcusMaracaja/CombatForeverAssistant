@@ -388,6 +388,95 @@ function addon.CountActiveEnemies(hasEnemy, opts)
 end
 
 -- ---------------------------------------------------------------------------
+-- Global Behind-Target positional helper (for Druid Cat Shred/Ravage,
+-- Rogue Backstab/Ambush, etc.).
+-- WoW has no direct UnitIsBehind API, so we combine 3 reliable signals
+-- verified non-secret on WoW Forever (16001):
+--   1) UI_ERROR_MESSAGE listener: if the server reports "must be behind"
+--      (ERR_NOT_BEHIND / ptBR / enUS), suppress behind-only attacks for 2.5s.
+--   2) Stealth (IsStealthed) or target out of combat -> can position behind.
+--   3) In combat: if target is attacking the player (targettarget == player
+--      or UnitThreatSituation >= 2), the mob faces the player -> FALSE.
+--      If target is attacking a tank/pet/ally (targettarget ~= player), TRUE.
+-- ---------------------------------------------------------------------------
+local notBehindUntil = 0
+
+local behindTracker = CreateFrame("Frame", "CFA_BehindPositionTracker", UIParent)
+behindTracker:RegisterEvent("UI_ERROR_MESSAGE")
+behindTracker:RegisterEvent("PLAYER_TARGET_CHANGED")
+behindTracker:SetScript("OnEvent", function(_, event, arg1, arg2)
+    if event == "PLAYER_TARGET_CHANGED" then
+        notBehindUntil = 0
+        return
+    end
+    if event == "UI_ERROR_MESSAGE" then
+        local msg = type(arg2) == "string" and arg2 or (type(arg1) == "string" and arg1 or nil)
+        msg = msg and addon.SafeString(msg, nil) or nil
+        if msg then
+            local low = msg:lower()
+            if low:find("behind", 1, true)
+                or low:find("atrás", 1, true)
+                or low:find("atras", 1, true)
+                or low:find("costas", 1, true)
+                or (type(_G.SPELL_FAILED_NOT_BEHIND) == "string" and msg == _G.SPELL_FAILED_NOT_BEHIND) then
+                local t = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+                notBehindUntil = t + 2.5
+            end
+        end
+    end
+end)
+
+function addon.CanUseBehindAttack(unit)
+    unit = unit or "target"
+    if not UnitExists(unit) then return false end
+
+    -- 1) Recent server positional error ("must be behind target") -> fall back to front attack
+    local now = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+    if now < notBehindUntil then
+        return false
+    end
+
+    -- 2) Stealthed player can position behind the target
+    if type(IsStealthed) == "function" then
+        local okS, st = pcall(IsStealthed)
+        if okS and addon.SafeBoolean(st, false) == true then
+            return true
+        end
+    end
+
+    -- 3) Target out of combat -> player can open from behind
+    local targetInCombat = unitInCombatSafe(unit)
+    if targetInCombat == false then
+        return true
+    end
+
+    -- 4) In combat: check if mob is facing the player (threat >= 2 or targettarget == player)
+    if type(UnitThreatSituation) == "function" then
+        local okT, rawT = pcall(UnitThreatSituation, "player", unit)
+        local thr = okT and addon.SafeNumber(rawT, nil) or nil
+        if thr ~= nil and thr >= 2 then
+            return false -- Mob is actively tanked by / facing the player
+        end
+    end
+
+    local tt = unit .. "target"
+    if type(UnitExists) == "function" then
+        local okE, ex = pcall(UnitExists, tt)
+        if okE and addon.SafeBoolean(ex, false) == true and type(UnitIsUnit) == "function" then
+            local okSame, rawSame = pcall(UnitIsUnit, tt, "player")
+            local same = okSame and addon.SafeBoolean(rawSame, nil)
+            if same == true then
+                return false -- Mob is targeting / facing the player
+            elseif same == false then
+                return true  -- Mob is targeting a tank/pet/ally -> player can attack from behind
+            end
+        end
+    end
+
+    return false
+end
+
+-- ---------------------------------------------------------------------------
 -- Aura / buff helpers (generic, C_UnitAuras-first, secret-safe).
 -- ---------------------------------------------------------------------------
 function addon.HasFamilyBuff(unit, family)
