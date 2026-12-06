@@ -603,6 +603,12 @@ function Hunter:GetSuggestion()
         tostring(env.isPvP), tostring(env.myHP), tostring(env.manaPct),
         tostring(env.petAlive), tostring(addon.AutoShoot)))
 
+    -- Não recomenda nada se o alvo atual estiver preso na Armadilha Congelante (evita quebrar CC)
+    if env.hasActiveEnemy and Hunter.IsTargetFrozenTrapped and Hunter.IsTargetFrozenTrapped("target") then
+        addon:DebugPrint("GetSuggestion: alvo preso em Armadilha Congelante — nada sugerido")
+        return nil
+    end
+
     -- Aspect is a parallel hint; keep evaluating the combat rotation this tick.
     self.PendingAspectSuggestion = self:ManageAspects(env)
 

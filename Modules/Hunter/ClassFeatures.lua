@@ -221,6 +221,60 @@ function Hunter.IsMarked(unit)
 end
 
 -- ---------------------------------------------------------------------------
+-- Freezing Trap CC detection (all ranks + localized names, secret-safe).
+-- Used to suppress ALL recommendations while targeting a frozen enemy.
+-- ---------------------------------------------------------------------------
+local FREEZING_TRAP_DEBUFF_IDS = {
+    [3355]  = true, -- Freezing Trap Effect (Rank 1)
+    [14308] = true, -- Freezing Trap Effect (Rank 2)
+    [14309] = true, -- Freezing Trap Effect (Rank 3)
+    [1499]  = true, -- Freezing Trap (Rank 1)
+    [14310] = true, -- Freezing Trap (Rank 2)
+    [14311] = true, -- Freezing Trap (Rank 3)
+    [60210] = true, -- Freezing Arrow Effect
+}
+
+function Hunter.IsTargetFrozenTrapped(unit)
+    unit = unit or "target"
+    if not UnitExists(unit) then return false end
+
+    local locEffect = addon.SpellName and addon.SpellName(3355)
+    local locSpell = addon.SpellName and addon.SpellName(1499)
+    local lowEffect = locEffect and locEffect:lower() or nil
+    local lowSpell = locSpell and locSpell:lower() or nil
+
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL")
+            if not ok or type(data) ~= "table" then break end
+            local sid = addon.SafeNumber(data.spellId or data.spellID or data.auraSpellId or data.auraSpellID, nil)
+            if sid and FREEZING_TRAP_DEBUFF_IDS[sid] then
+                return true
+            end
+            local nm = addon.SafeString and addon.SafeString(data.name, nil)
+            if nm and nm ~= "" then
+                local low = nm:lower()
+                if (lowEffect and low == lowEffect)
+                    or (lowSpell and low == lowSpell)
+                    or low:find("armadilha congelante", 1, true)
+                    or low:find("freezing trap", 1, true)
+                    or low:find("trampa congelante", 1, true) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    if addon.HasDebuff then
+        for id in pairs(FREEZING_TRAP_DEBUFF_IDS) do
+            if addon.HasDebuff(unit, id) then return true end
+        end
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
 -- Revive Pet — só sugere quando o pet está morto (com ou sem corpo).
 -- ---------------------------------------------------------------------------
 Hunter.Castable = Hunter.Castable or {}
