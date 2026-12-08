@@ -406,6 +406,15 @@ P["melee_enemy_interruptible"] = {
     end,
     label = LBL("Melee, alvo conjurando", "Melee, target casting"),
 }
+P["pvp_melee_player_casting"] = {
+    fn = function(env)
+        if not (env.isPvP and hasActiveEnemy(env)) then return false end
+        if not (env.isMelee or env.tooCloseForRanged) then return false end
+        if not addon.IsPvPTarget() then return false end
+        return addon.IsTargetInterruptibleCasting("target") or false
+    end,
+    label = LBL("PvP melee, jogador conjurando", "PvP melee, enemy player casting"),
+}
 P["pvp_melee_combat"] = {
     fn = function(env)
         if not (env.isPvP and env.inCombat and hasActiveEnemy(env)) then return false end

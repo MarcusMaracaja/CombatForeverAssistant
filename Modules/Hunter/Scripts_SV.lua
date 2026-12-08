@@ -20,7 +20,7 @@ Hunter.HunterMeleeNodes = {
     { id = "raptor_strike",   spellID = 2973,    name = "Raptor Strike",   color = "Damage",    condition = "melee_only",                opts = { noRange = true, notIfActive = true }, passthrough = true },
     { id = "counterattack",   spellID = 19306,   name = "Counterattack",   color = "Damage",    condition = "melee_or_close",            opts = { noRange = true, notIfActive = true }, passthrough = true },
     { id = "mongoose_bite",   spellID = 1495,    name = "Mongoose Bite",   color = "Damage",    condition = "melee_only",                opts = { noRange = true },                     passthrough = true },
-    { id = "freezing_trap",   spellID = 1499,    name = "Freezing Trap",   color = "Interrupt", condition = "melee_enemy_interruptible", opts = { noEnemy = true, noRange = true },     passthrough = true },
+    { id = "freezing_trap",   spellID = 1499,    name = "Freezing Trap",   color = "Interrupt", condition = "pvp_melee_player_casting",  opts = { noEnemy = true, noRange = true },     passthrough = true },
     { id = "explosive_trap",  spellID = 13813,   name = "Explosive Trap",  color = "AoE",       condition = "trap_aoe_close",            opts = { noEnemy = true, noRange = true },     passthrough = true },
     { id = "immolation_trap", spellID = 13795,   name = "Immolation Trap", color = "Damage",    condition = "trap_st_or_no_explosive",   opts = { noEnemy = true, noRange = true },     passthrough = true },
     { id = "strider_kick",    spellID = 1317257, name = "Chute de Moa",    color = "Damage",    condition = "melee_only",                opts = { noRange = true } },
