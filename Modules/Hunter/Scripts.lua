@@ -293,14 +293,18 @@ function Hunter:ManageAspects(env)
             return nil
         end
         if not addon.IsPvPEnvironment(env) then
+            -- Guepardo e Matilha são equivalentes (+30% velocidade): se qualquer um já está ativo, não sugere troca
+            if Hunter.IsAspectOfCheetahActive() or Hunter.IsAspectOfPackActive() then
+                return nil
+            end
             local numParty = groupCount(GetNumPartyMembers)
             local numRaid = groupCount(GetNumRaidMembers)
             if numParty > 0 or numRaid > 1 then
-                if self:IsAspectSuggestionEnabled("Pack") and not Hunter.IsAspectOfPackActive() then
+                if self:IsAspectSuggestionEnabled("Pack") then
                     return suggestAspect(13159, "Utility", "Pack")
                 end
             else
-                if self:IsAspectSuggestionEnabled("Cheetah") and not Hunter.IsAspectOfCheetahActive() then
+                if self:IsAspectSuggestionEnabled("Cheetah") then
                     return suggestAspect(5118, "Utility", "Cheetah")
                 end
             end
