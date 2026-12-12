@@ -8,7 +8,28 @@ local Hunter = addon.modules.HUNTER
 local L = addon.L
 
 local ASPECT_RUN_DELAY = 10
+local MONKEY_FOCUS_DELAY = 10
 local outOfCombatAspectAt = 0
+local focusedSince = nil
+
+local PVP_MELEE_CLASSES = {
+    WARRIOR = true,
+    ROGUE   = true,
+    PALADIN = true,
+    DRUID   = true,
+    SHAMAN  = true,
+}
+
+local function targetIsPvPNonMelee()
+    if type(UnitIsPlayer) ~= "function" then return false end
+    local okP, isPlayer = pcall(UnitIsPlayer, "target")
+    if not okP or not addon.SafeBoolean(isPlayer, false) then return false end
+    if type(UnitClass) ~= "function" then return false end
+    local okC, _, classToken = pcall(UnitClass, "target")
+    classToken = okC and addon.SafeString(classToken, nil) or nil
+    if not classToken then return false end
+    return not PVP_MELEE_CLASSES[classToken]
+end
 
 -- ---------------------------------------------------------------------------
 -- Tracking frame (beliefs, pet death & post-combat run-aspect timer)
@@ -24,6 +45,7 @@ trackerFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 
 trackerFrame:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_TARGET_CHANGED" then
+        focusedSince = nil
         Hunter.OnTargetChanged()
     elseif event == "PLAYER_ENTERING_WORLD" then
         -- NOTE: addon.charDb.aspectBelief is intentionally kept (persistent
@@ -34,10 +56,12 @@ trackerFrame:SetScript("OnEvent", function(_, event, ...)
         Hunter.WingClipBelief = { slot = 0, applied = false, expires = 0 }
         Hunter.PET_IS_DEAD = false
         outOfCombatAspectAt = 0
+        focusedSince = nil
     elseif event == "PLAYER_REGEN_DISABLED" then
         outOfCombatAspectAt = 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         Hunter.PET_IS_DEAD = false
+        focusedSince = nil
         outOfCombatAspectAt = (addon.SafeNumber(GetTime(), 0) or 0) + ASPECT_RUN_DELAY
     elseif event == "UNIT_PET" then
         local unit = ...
@@ -313,14 +337,28 @@ function Hunter:ManageAspects(env)
     end
     -- In combat:
     -- 1) Perto/melee com alvo inimigo -> Macaco (sendo atacado) ou Fera (não sendo atacado)
+    --    Regras:
+    --      * Em PvP contra casters/ranged (Mage, Warlock, Priest, Hunter), nunca troca para Macaco.
+    --      * Se já está em Aspecto da Fera, só troca para Macaco após ser alvo por >= 10s contínuos.
+    local tNow = addon.SafeNumber(GetTime(), 0) or 0
     local beingFocused = env.hasActiveEnemy and addon.UnitIsSame("targettarget", "player") or false
+    if beingFocused then
+        if not focusedSince then focusedSince = tNow end
+    else
+        focusedSince = nil
+    end
+    local monkeyUseful = beingFocused and not targetIsPvPNonMelee()
+    local beastActive = Hunter.IsAspectOfBeastActive()
+    local canSwitchToMonkey = monkeyUseful
+        and (not beastActive or (focusedSince ~= nil and (tNow - focusedSince) >= MONKEY_FOCUS_DELAY))
+
     if env.hasActiveEnemy and env.tooCloseForRanged then
-        if beingFocused then
+        if canSwitchToMonkey then
             if self:IsAspectSuggestionEnabled("Monkey") and not Hunter.IsAspectOfMonkeyActive() then
                 return suggestAspect(13163, "Utility", "Monkey")
             end
-        else
-            if self:IsAspectSuggestionEnabled("Beast") and not Hunter.IsAspectOfBeastActive() then
+        elseif not monkeyUseful then
+            if self:IsAspectSuggestionEnabled("Beast") and not beastActive then
                 return suggestAspect(13161, "Utility", "Beast")
             end
         end
@@ -339,14 +377,14 @@ function Hunter:ManageAspects(env)
 
     -- 3) Em combate sem alvo inimigo:
     --    fica no aspecto atual se já estiver em um aspecto seguro de combate;
-    --    se estiver sem aspecto ou em Guepardo/Matilha, muda para Macaco (atacado) ou Fera (não atacado).
+    --    se estiver sem aspecto ou em Guepardo/Matilha, muda para Macaco (atacado/melee) ou Fera.
     if dangerousAspect or not Hunter.IsAspectActive() then
-        if beingFocused then
+        if canSwitchToMonkey then
             if self:IsAspectSuggestionEnabled("Monkey") and not Hunter.IsAspectOfMonkeyActive() then
                 return suggestAspect(13163, "Utility", "Monkey")
             end
         else
-            if self:IsAspectSuggestionEnabled("Beast") and not Hunter.IsAspectOfBeastActive() then
+            if self:IsAspectSuggestionEnabled("Beast") and not beastActive then
                 return suggestAspect(13161, "Utility", "Beast")
             end
         end
