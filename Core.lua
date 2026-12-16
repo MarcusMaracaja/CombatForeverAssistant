@@ -137,10 +137,27 @@ local TICK_IDLE = 0.35
 local elapsed = 0
 local lastErrorPrint = 0
 local playerUnavailable = false
+local playerMountedSuppressed = false
 local playerInCombat = false
 
 local function playerCanRun()
     return UnitExists("player") and not UnitIsDeadOrGhost("player")
+end
+
+local function playerIsMounted()
+    if type(IsMounted) == "function" then
+        local ok, m = pcall(IsMounted)
+        if ok and not (_G.issecretvalue and issecretvalue(m)) and m == true then
+            return true
+        end
+    end
+    if type(UnitOnTaxi) == "function" then
+        local ok, t = pcall(UnitOnTaxi, "player")
+        if ok and not (_G.issecretvalue and issecretvalue(t)) and t == true then
+            return true
+        end
+    end
+    return false
 end
 
 local function clearPlayerSuggestions()
@@ -390,6 +407,13 @@ frame:SetScript("OnUpdate", function(_, delta)
             if addon.db.keyButtonAlways then addon.KeyButton.ShowPlaceholder() else addon.KeyButton.Hide() end
         end
     end
+    -- Sob nenhuma hipótese recomenda habilidades, buffs, equipamentos ou consumíveis enquanto montado (ou em táxi).
+    if playerIsMounted() then
+        if not playerMountedSuppressed then clearPlayerSuggestions() end
+        playerMountedSuppressed = true
+        return
+    end
+    playerMountedSuppressed = false
     -- Enquanto o jogador estiver comendo ou bebendo fora de combate, suprime a
     -- rotação de classe (para não interromper com aspectos/buffs/skills), mas
     -- mantém o pipeline de Consumables para permitir comer E beber ao mesmo tempo.
