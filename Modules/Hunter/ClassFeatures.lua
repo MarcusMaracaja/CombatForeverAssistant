@@ -25,6 +25,9 @@ local markBeliefSlot = 0
 local RAPID_FIRE_COOLDOWN = 300
 Hunter.MarkBelief = { slot = 0, active = false }
 Hunter.SerpentStingBelief = { slot = 0, applied = false, expires = 0 }
+Hunter.ViperStingBelief = { slot = 0, applied = false, expires = 0 }
+Hunter.ScorpidStingBelief = { slot = 0, applied = false, expires = 0 }
+Hunter.ConcussiveBelief = { slot = 0, applied = false, expires = 0 }
 Hunter.WingClipBelief = { slot = 0, applied = false, expires = 0 }
 Hunter.AspectBelief = nil
 Hunter.RapidFireBelief = nil
@@ -44,6 +47,9 @@ end
 function Hunter.OnTargetChanged()
     markBeliefSlot = markBeliefSlot + 1
     Hunter.SerpentStingBelief.applied = false
+    Hunter.ViperStingBelief.applied = false
+    Hunter.ScorpidStingBelief.applied = false
+    Hunter.ConcussiveBelief.applied = false
     Hunter.WingClipBelief.applied = false
 end
 
@@ -71,12 +77,36 @@ function Hunter.RegisterCast(castName, castID)
         Hunter.SerpentStingBelief.applied = true
         Hunter.SerpentStingBelief.slot = markBeliefSlot
         Hunter.SerpentStingBelief.expires = GetTime() + 15
+        Hunter.ViperStingBelief.applied = false
+        Hunter.ScorpidStingBelief.applied = false
+        return
+    end
+    if (base and strip(3034) == base) or castID == 3034 or castID == 14279 or castID == 14280 then
+        Hunter.ViperStingBelief.applied = true
+        Hunter.ViperStingBelief.slot = markBeliefSlot
+        Hunter.ViperStingBelief.expires = GetTime() + 8
+        Hunter.SerpentStingBelief.applied = false
+        Hunter.ScorpidStingBelief.applied = false
+        return
+    end
+    if (base and strip(3043) == base) or castID == 3043 then
+        Hunter.ScorpidStingBelief.applied = true
+        Hunter.ScorpidStingBelief.slot = markBeliefSlot
+        Hunter.ScorpidStingBelief.expires = GetTime() + 18
+        Hunter.SerpentStingBelief.applied = false
+        Hunter.ViperStingBelief.applied = false
+        return
+    end
+    if (base and strip(5116) == base) or castID == 5116 then
+        Hunter.ConcussiveBelief.applied = true
+        Hunter.ConcussiveBelief.slot = markBeliefSlot
+        Hunter.ConcussiveBelief.expires = GetTime() + 4
         return
     end
     if base and strip(2974) == base then
         Hunter.WingClipBelief.applied = true
         Hunter.WingClipBelief.slot = markBeliefSlot
-        Hunter.WingClipBelief.expires = GetTime() + 12
+        Hunter.WingClipBelief.expires = GetTime() + 10
         return
     end
     if (base and strip(3045) == base) or castID == 3045 then
@@ -140,6 +170,42 @@ function Hunter.IsSerpentStingActive(unit)
         b.applied = false
     end
     return addon.HasFamilyBuff(unit, "SerpentSting")
+end
+
+function Hunter.IsViperStingActive(unit)
+    unit = unit or "target"
+    if unit == "target" then
+        local b = Hunter.ViperStingBelief
+        if b.applied and b.slot == markBeliefSlot and GetTime() < b.expires then
+            return true
+        end
+        b.applied = false
+    end
+    return addon.HasFamilyBuff(unit, "ViperSting")
+end
+
+function Hunter.IsScorpidStingActive(unit)
+    unit = unit or "target"
+    if unit == "target" then
+        local b = Hunter.ScorpidStingBelief
+        if b.applied and b.slot == markBeliefSlot and GetTime() < b.expires then
+            return true
+        end
+        b.applied = false
+    end
+    return addon.HasFamilyBuff(unit, "ScorpidSting")
+end
+
+function Hunter.IsConcussiveActive(unit)
+    unit = unit or "target"
+    if unit == "target" then
+        local b = Hunter.ConcussiveBelief
+        if b.applied and b.slot == markBeliefSlot and GetTime() < b.expires then
+            return true
+        end
+        b.applied = false
+    end
+    return addon.HasDebuff(unit, 5116)
 end
 
 -- Aura API readable? (outside combat yes; in combat the whole payload is secret)
@@ -327,16 +393,31 @@ P["pvp_target_melee_class"] = {
 P["viper_pvp_mana"] = {
     fn = function(env)
         if not P["pvp_target_mana"].fn(env) then return false end
-        return not addon.HasFamilyBuff("target", "ViperSting")
+        if env.tooCloseForRanged then return false end
+        return not Hunter.IsViperStingActive("target") and not Hunter.IsSerpentStingActive("target")
     end,
-    label = LBL("PvP mana, sem Viper Sting", "PvP mana, no Viper Sting"),
+    label = LBL("PvP mana, sem Sting", "PvP mana, no Sting"),
 }
 P["scorpid_pvp_melee"] = {
     fn = function(env)
         if not P["pvp_target_melee_class"].fn(env) then return false end
-        return not addon.HasFamilyBuff("target", "ScorpidSting")
+        if env.tooCloseForRanged then return false end
+        return not Hunter.IsScorpidStingActive("target") and not Hunter.IsSerpentStingActive("target")
     end,
-    label = LBL("PvP melee, sem Scorpid Sting", "PvP melee, no Scorpid Sting"),
+    label = LBL("PvP melee, sem Sting", "PvP melee, no Sting"),
+}
+P["ranged_standing"] = {
+    fn = function(env)
+        return hasActiveEnemy(env) and not env.tooCloseForRanged and not env.isMoving
+    end,
+    label = LBL("Ranged parado (cast)", "Ranged standing (cast)"),
+}
+P["no_serpent_any"] = {
+    fn = function(env)
+        if not (hasActiveEnemy(env) and not env.tooCloseForRanged) then return false end
+        return not Hunter.IsSerpentStingActive("target")
+    end,
+    label = LBL("Ranged, sem Serpent Sting", "Ranged, no Serpent Sting"),
 }
 P["no_serpent_pve"] = {
     fn = function(env)
@@ -344,6 +425,12 @@ P["no_serpent_pve"] = {
         return not Hunter.IsSerpentStingActive("target")
     end,
     label = LBL("PvE, sem Serpent Sting", "PvE, no Serpent Sting"),
+}
+P["pvp_melee_filler"] = {
+    fn = function(env)
+        return hasActiveEnemy(env) and env.isPvP and (env.isMelee or env.tooCloseForRanged)
+    end,
+    label = LBL("PvP melee agressivo (Wing Clip contínuo)", "Aggressive PvP melee (continuous Wing Clip)"),
 }
 P["no_serpent_mm"] = {
     fn = function(env)

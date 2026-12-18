@@ -120,6 +120,30 @@ local function safePower(unit, ptype)
     return 0
 end
 
+local function isChannelingSomething(unit)
+    if type(UnitChannelInfo) == "function" then
+        local ok, n = pcall(UnitChannelInfo, unit)
+        if ok and n then
+            if _G.issecretvalue and issecretvalue(n) then return false end
+            return true
+        end
+    end
+    return false
+end
+
+local function isPlayerMoving()
+    if type(GetUnitSpeed) == "function" then
+        local ok, s = pcall(GetUnitSpeed, "player")
+        local spd = ok and addon.SafeNumber(s, nil) or nil
+        if spd ~= nil then return spd > 0 end
+    end
+    if type(IsPlayerMoving) == "function" then
+        local ok, m = pcall(IsPlayerMoving)
+        if ok and addon.SafeBoolean(m, false) == true then return true end
+    end
+    return false
+end
+
 local function isCastingSomething(unit)
     if type(UnitCastingInfo) == "function" then
         local ok, n = pcall(UnitCastingInfo, unit)
@@ -231,6 +255,7 @@ function Hunter:BuildEnv()
     env.petAlive = (type(UnitExists) == "function" and UnitExists("pet")
         and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("pet"))) and true or false
     env.inCombat = combatOf("player")
+    env.isMoving = isPlayerMoving()
     env.isAoE = countEnemiesInCombat(env.hasActiveEnemy) >= 2
     return env
 end
@@ -632,8 +657,8 @@ function Hunter:GetSuggestion()
         addon:DebugPrint("GetSuggestion: montado — nada sugerido")
         return nil
     end
-    if isCastingSomething("player") then
-        addon:DebugPrint("GetSuggestion: conjurando/canalizando — nada sugerido")
+    if isChannelingSomething("player") then
+        addon:DebugPrint("GetSuggestion: canalizando — nada sugerido")
         return nil
     end
 
@@ -661,12 +686,13 @@ function Hunter:GetSuggestion()
         end
     end
 
-    -- Concussive Shot (PvP control / PvE aggro)
-    if env.hasActiveEnemy and not env.isMelee and not Hunter.IsClipped("target") then
+    -- Concussive Shot (PvP control / PvE aggro): brilha em paralelo (passthrough) sem travar o burst!
+    if env.hasActiveEnemy and not env.tooCloseForRanged
+        and not Hunter.IsClipped("target") and not Hunter.IsConcussiveActive("target") then
         local beingFocused = addon.UnitIsSame("targettarget", "player")
         if env.isPvP or (env.inCombat and (beingFocused or not UnitExists("targettarget"))) then
-            if self:TryFlash(5116, "Interrupt", function() return true end, "Concussive Shot", env) then
-                return self.PendingSuggestion
+            if self:TryFlash(5116, "Interrupt", function() return true end, "Concussive Shot", env, nil, true) then
+                self.TickFlashUsed = nil
             end
         end
     end

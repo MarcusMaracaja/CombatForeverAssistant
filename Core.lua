@@ -132,7 +132,7 @@ end
 -- Event frame
 -- ---------------------------------------------------------------------------
 local frame = CreateFrame("Frame", "CombatForeverAssistantCore", UIParent)
-local TICK_COMBAT = 0.20
+local TICK_COMBAT = 0.15
 local TICK_IDLE = 0.35
 local elapsed = 0
 local lastErrorPrint = 0
@@ -188,7 +188,7 @@ function addon.OnSpinPressed(button)
     if actionType == "spell" and id then
         local name = addon.Compat and addon.Compat.SpellName and addon.Compat.SpellName(id)
         if name then
-            addon.PressSuppress[name] = GetTime() + 0.6
+            addon.PressSuppress[name] = GetTime() + 0.25
         end
     end
 end
@@ -467,11 +467,23 @@ addon.Compat.SpellNameToID = {}
 local FAMILIES = {
     { 3044, 14281, 14282, 14283, 14284, 14285, 14286, 14287 }, -- Arcane Shot
     { 19434, 20900, 20901, 20902, 20903, 20904 },               -- Aimed Shot
+    { 2643, 14288, 14289, 14290, 25294 },                       -- Multi-Shot
     { 1978, 13549, 13550, 13551, 13552, 13553, 13554, 13555, 25295 }, -- Serpent Sting
+    { 3034, 14279, 14280 },                                     -- Viper Sting
+    { 3043 },                                                   -- Scorpid Sting
     { 1130, 14323, 14324, 14325, 1213268 },                     -- Hunter's Mark
     { 2973, 14260, 14261, 14262, 14263, 14264, 14265, 14266 },  -- Raptor Strike
     { 1495, 14269, 14270, 14271 },                              -- Mongoose Bite
+    { 19306, 20909, 20910 },                                    -- Counterattack
     { 2974, 1310180, 14267, 14268 },                            -- Wing Clip
+    { 781, 14272, 14273 },                                      -- Disengage
+    { 1510, 14294, 14295 },                                     -- Volley
+    { 19386, 24132, 24133 },                                    -- Wyvern Sting
+    { 5116 },                                                   -- Concussive Shot
+    { 19503 },                                                  -- Scatter Shot
+    { 19263 },                                                  -- Deterrence
+    { 3045 },                                                   -- Rapid Fire
+    { 1317257 },                                                -- Strider Kick (Chute de Moa)
     { 13165, 14318, 14319, 14320, 14321, 14322, 25296 },        -- Aspect of the Hawk
     { 13161, 1299445, 1299446, 1299447 },                       -- Aspect of the Beast
     { 13795, 14302, 14303, 14304, 14305 },                      -- Immolation Trap
