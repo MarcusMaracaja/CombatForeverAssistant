@@ -9,14 +9,38 @@ local _, addon = ...
 local Druid = addon.modules.DRUID
 local L = addon.L
 
-local EXTRA_KEYS = { mark = true, thorns = true, aquatic = true }
+local EXTRA_KEYS = { mark = true, thorns = true, aquatic = true, travel = true }
+local TRAVEL_RUN_DELAY = 4
 local lastLandForm = nil
-local preAquaticForm = nil
-local restoreAfterWaterUntil = 0
+local pendingRestoreForm = nil
+local pendingRestoreUntil = 0
 local wasInAquaticForm = false
+local runningSince = nil
+
+local BUFF_RESTORE_SPELLS = {
+    [1126] = true, [5232] = true, [6756] = true, [5234] = true, [8907] = true, [9884] = true, [9885] = true, [26990] = true, -- Mark of the Wild
+    [21849] = true, [21850] = true, [26991] = true, -- Gift of the Wild
+    [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true, [26992] = true, -- Thorns
+}
+
+local function rememberFeralPreference(formKey)
+    if formKey ~= "CAT" and formKey ~= "BEAR" then return end
+    if addon.charDb then
+        addon.charDb.druidLastFeralForm = formKey
+    end
+end
+
+function Druid.GetFavoriteFeralForm()
+    local saved = addon.charDb and addon.charDb.druidLastFeralForm
+    if saved == "CAT" or saved == "BEAR" then return saved end
+    if lastLandForm == "CAT" or lastLandForm == "BEAR" then return lastLandForm end
+    local knowsCat = addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(768)
+    if knowsCat then return "CAT" end
+    return "BEAR"
+end
 
 -- ---------------------------------------------------------------------------
--- Event tracker (beliefs & talent cache invalidation)
+-- Event tracker (beliefs, form memory & talent cache invalidation)
 -- ---------------------------------------------------------------------------
 local tracker = CreateFrame("Frame", "CombatForeverAssistantDruidTracker", UIParent)
 tracker:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -32,9 +56,10 @@ tracker:SetScript("OnEvent", function(_, event, ...)
         Druid.OnTargetChanged()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_DEAD" then
         Druid.ClearAllBeliefs()
-        preAquaticForm = nil
+        pendingRestoreForm = nil
         wasInAquaticForm = false
-        restoreAfterWaterUntil = 0
+        pendingRestoreUntil = 0
+        runningSince = nil
         addon:InvalidateSpecTalentCache("DRUID")
     elseif event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
         or event == "TRAIT_CONFIG_UPDATED" then
@@ -43,13 +68,38 @@ tracker:SetScript("OnEvent", function(_, event, ...)
         local unit, _, spellID = ...
         if unit == "player" then
             local sid = addon.SafeNumber(spellID, nil)
+            local nowT = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
             if sid == 1066 then
                 wasInAquaticForm = true
-            elseif sid == 5487 or sid == 9634 or sid == 768 or sid == 24858 or sid == 24907 then
-                -- Player manually shifted into a land form: restore is complete
+            elseif sid == 5487 or sid == 9634 then
+                rememberFeralPreference("BEAR")
+                lastLandForm = "BEAR"
                 wasInAquaticForm = false
-                preAquaticForm = nil
-                restoreAfterWaterUntil = 0
+                pendingRestoreForm = nil
+                pendingRestoreUntil = 0
+            elseif sid == 768 then
+                rememberFeralPreference("CAT")
+                lastLandForm = "CAT"
+                wasInAquaticForm = false
+                pendingRestoreForm = nil
+                pendingRestoreUntil = 0
+            elseif sid == 24858 or sid == 24907 then
+                lastLandForm = "MOONKIN"
+                wasInAquaticForm = false
+                pendingRestoreForm = nil
+                pendingRestoreUntil = 0
+            elseif sid == 783 then
+                runningSince = nil
+                wasInAquaticForm = false
+                pendingRestoreForm = nil
+                pendingRestoreUntil = 0
+            elseif sid and BUFF_RESTORE_SPELLS[sid] then
+                -- After casting a buff (Mark / Gift / Thorns), remember to return to last form
+                local prevForm = lastLandForm
+                if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
+                    pendingRestoreForm = prevForm
+                    pendingRestoreUntil = nowT + 15
+                end
             end
             pcall(Druid.RegisterCast, spellID)
         end
@@ -171,12 +221,82 @@ local function countEnemies(hasEnemy, isMeleeForm)
     return hasEnemy and 1 or 0
 end
 
+local function playerIsMoving()
+    if type(GetUnitSpeed) == "function" then
+        local ok, s = pcall(GetUnitSpeed, "player")
+        local spd = ok and addon.SafeNumber(s, nil) or nil
+        if spd ~= nil then return spd > 0 end
+    end
+    if type(IsPlayerMoving) == "function" then
+        local ok, m = pcall(IsPlayerMoving)
+        if ok and addon.SafeBoolean(m, false) == true then return true end
+    end
+    return false
+end
+
+local function playerIsOutdoors()
+    if type(IsOutdoors) == "function" then
+        local ok, v = pcall(IsOutdoors)
+        if ok then return addon.SafeBoolean(v, false) == true end
+    end
+    return false
+end
+
+local function playerIsStealthed()
+    if type(IsStealthed) == "function" then
+        local ok, v = pcall(IsStealthed)
+        if ok and addon.SafeBoolean(v, false) == true then return true end
+    end
+    return addon.HasBuff and addon.HasBuff("player", 5215) or false
+end
+
+-- Strict melee range check for Druid Feral (never suggest melee abilities when far from target):
+-- Uses spell range probe (Claw/Maul/Mangle), IsInMeleeRange, TargetDistance, and CheckInteractDistance.
+local function resolveDruidMeleeRange(hasEnemy, isBear, isCat)
+    if not hasEnemy then return false end
+    -- 1) Direct melee spell probe (Claw 1082 in Cat, Maul 6807 in Bear, or either in Travel/Aquatic/Humanoid)
+    if type(addon.IsSpellInRangeEx) == "function" then
+        local probes = isCat and { 1082, 1822, 33876 }
+            or (isBear and { 6807, 779, 33878 })
+            or { 1082, 6807, 5211 }
+        for _, pid in ipairs(probes) do
+            local known = addon.Compat and addon.Compat.HighestKnownSpellID
+                and addon.Compat.HighestKnownSpellID(pid)
+            local nm = known and addon.SpellName and addon.SpellName(known)
+            if nm then
+                local r = addon:IsSpellInRangeEx(nm, "target")
+                if r ~= nil then return r == true end
+            end
+        end
+    end
+    -- 2) Core melee helper (Attack action slot / UnitDistanceSquared <= 5yd)
+    if type(addon.IsInMeleeRange) == "function" then
+        local r = addon:IsInMeleeRange("target")
+        if r ~= nil then return r == true end
+    end
+    -- 3) TargetDistance fallback
+    if type(addon.TargetDistance) == "function" then
+        local dist = addon:TargetDistance("target")
+        if dist ~= nil then return dist <= 6 end
+    end
+    -- 4) CheckInteractDistance(target, 3) (~9.9yd duel range; false guarantees far away)
+    if type(CheckInteractDistance) == "function" then
+        local ok, close = pcall(CheckInteractDistance, "target", 3)
+        if ok then
+            local b = addon.SafeBoolean(close, nil)
+            if b ~= nil then return b end
+        end
+    end
+    return false
+end
+
 function Druid:BuildEnv(specKey)
     local hasEnemy = addon.UnitTargetExistsAndAttackable()
     local form = Druid.ActiveForm()
     local isCat = form == "CAT"
     local isBear = form == "BEAR"
-    local isCaster = not isCat and not isBear
+    local isCaster = not isCat and not isBear and form ~= "AQUATIC" and form ~= "TRAVEL"
+    if isCat then rememberFeralPreference("CAT") elseif isBear then rememberFeralPreference("BEAR") end
 
     local healUnit, healHealth = "player", nil
     local hasHoT = false
@@ -200,7 +320,7 @@ function Druid:BuildEnv(specKey)
         combo = combo or 0
     end
 
-    local inMelee = hasEnemy and (addon:IsInMeleeRange("target") == true) or false
+    local inMelee = resolveDruidMeleeRange(hasEnemy, isBear, isCat)
     local targetCast = hasEnemy and addon.IsTargetInterruptibleCasting("target") or false
     local lostAggro = hasEnemy and (addon.PlayerLostAggro and addon.PlayerLostAggro("target") or false) or false
     local canAttackBehind = hasEnemy and isCat and (addon.CanUseBehindAttack and addon.CanUseBehindAttack("target") or false) or false
@@ -217,8 +337,12 @@ function Druid:BuildEnv(specKey)
         combo = isCat and (combo or 0) or 0,
         hasActiveEnemy = hasEnemy,
         inCombat = inCombat("player"),
+        isMoving = playerIsMoving(),
+        isOutdoors = playerIsOutdoors(),
+        isStealthed = isCat and playerIsStealthed() or false,
         isPvP = addon.IsPvPEnvironment(),
         targetDistance = hasEnemy and addon:TargetDistance("target") or nil,
+        inMeleeRange = inMelee,
         isMelee = inMelee,
         tooCloseForRanged = inMelee,
         enemyCount = enemies,
@@ -311,8 +435,16 @@ function Druid:TryFlash(spellID, color, condition, name, env, opts, asAdditional
 end
 
 -- ---------------------------------------------------------------------------
--- Automatic Aquatic Form (out of combat while swimming) + return to previous
--- land form upon leaving the water.
+-- Smart Shapeshift Management:
+--   1) In water + enemy selected in melee range -> immediately enter favorite
+--      Feral form (Cat or Bear) to fight!
+--   2) In water out of combat (not melee fighting) -> Aquatic Form (1066) +
+--      remember previous land form to restore on land.
+--   3) In Travel Form (783): NEVER drop Travel Form just because you entered
+--      combat; ONLY switch to favorite Feral form when in combat + melee + target.
+--   4) Outdoors, not mounted, not swimming, running >= 4s -> Travel Form (783).
+--   5) After leaving water OR casting buffs (Mark/Thorns) -> restore previous
+--      land form (Bear / Cat / Moonkin) once missing buffs are done.
 -- ---------------------------------------------------------------------------
 local function playerIsSwimming()
     if type(IsSwimming) == "function" then
@@ -334,130 +466,157 @@ local function formRestoreSpellID(formKey)
     return 1066
 end
 
-local function aquaticFormSuggestion(env)
-    if not Druid:IsExtraSuggestionEnabled("aquatic") then return nil end
-    local swimming = playerIsSwimming()
-    local form = env.form
-    local now = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
-
-    if form == "AQUATIC" then
-        wasInAquaticForm = true
-        if preAquaticForm == nil then
-            preAquaticForm = lastLandForm
-        end
+local function trySuggestSelfSpell(spellID)
+    local knownID = (addon.Compat and addon.Compat.HighestKnownSpellID
+        and addon.Compat.HighestKnownSpellID(spellID)) or spellID
+    if not knownID then return nil end
+    local name = addon.SpellName and addon.SpellName(knownID)
+    if not name or addon:IsPressSuppressed(name) then return nil end
+    if addon.CheckCastable({
+            SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
+            Unit = "player", NoRangeCheck = true,
+        }) then
+        return { spellID = knownID, color = "Utility" }
     end
-
-    -- Swimming out of combat: suggest Aquatic Form (1066) and remember previous land form
-    if swimming then
-        restoreAfterWaterUntil = 0
-        if env.inCombat then return nil end
-        if form == "AQUATIC" then return nil end
-        local aquaticID = addon.Compat and addon.Compat.HighestKnownSpellID
-            and addon.Compat.HighestKnownSpellID(1066)
-        if not aquaticID then return nil end
-        local name = addon.SpellName(aquaticID)
-        if name and addon.CheckCastable({
-                SpellID = aquaticID, SpellName = name, EnemyTargetNeeded = false,
-                Unit = "player", NoRangeCheck = true,
-            }) then
-            if preAquaticForm == nil then
-                preAquaticForm = lastLandForm or form
-            end
-            return { spellID = aquaticID, color = "Utility" }
-        end
-        return nil
-    end
-
-    -- On land: if we were in Aquatic Form (WoW auto-cancels Aquatic Form to HUMANOID on land!),
-    -- keep suggesting the previous land form (Bear / Cat / Moonkin) until restored or 15s pass.
-    if wasInAquaticForm then
-        if not preAquaticForm or preAquaticForm == "HUMANOID" then
-            if form == "AQUATIC" and not env.inCombat then
-                local name = addon.SpellName(1066)
-                if name and addon.CheckCastable({
-                        SpellID = 1066, SpellName = name, EnemyTargetNeeded = false,
-                        Unit = "player", NoRangeCheck = true,
-                    }) then
-                    return { spellID = 1066, color = "Utility" }
-                end
-            end
-            wasInAquaticForm = false
-            preAquaticForm = nil
-            restoreAfterWaterUntil = 0
-        elseif form == preAquaticForm then
-            -- Already back in the previous form!
-            wasInAquaticForm = false
-            preAquaticForm = nil
-            restoreAfterWaterUntil = 0
-            lastLandForm = form
-            return nil
-        else
-            if restoreAfterWaterUntil == 0 then
-                restoreAfterWaterUntil = now + 15
-            end
-            if now < restoreAfterWaterUntil then
-                if env.inCombat then return nil end
-                local restoreID = formRestoreSpellID(preAquaticForm)
-                local knownID = (addon.Compat and addon.Compat.HighestKnownSpellID
-                    and addon.Compat.HighestKnownSpellID(restoreID)) or restoreID
-                local name = knownID and addon.SpellName(knownID)
-                if knownID and name and addon.CheckCastable({
-                        SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
-                        Unit = "player", NoRangeCheck = true,
-                    }) then
-                    return { spellID = knownID, color = "Utility" }
-                end
-                return nil
-            else
-                -- Timed out (player chose to stay in Humanoid): clear restore state
-                wasInAquaticForm = false
-                preAquaticForm = nil
-                restoreAfterWaterUntil = 0
-            end
-        end
-    end
-
-    -- Normal land tracking: remember the player's current land form
-    if form == "BEAR" or form == "CAT" or form == "MOONKIN" or form == "HUMANOID" then
-        lastLandForm = form
-    end
-    preAquaticForm = nil
     return nil
 end
 
--- ---------------------------------------------------------------------------
--- Extra buff suggestions (Mark of the Wild / Thorns) — never forces dropping
--- Bear/Cat form while in combat.
--- ---------------------------------------------------------------------------
-local function nextExtraSuggestion(env)
-    local aquatic = aquaticFormSuggestion(env)
-    if aquatic then return aquatic end
-    if env.inCombat and (env.form == "CAT" or env.form == "BEAR") then
-        return nil
-    end
+local function needsAnyExtraBuff()
     if Druid:IsExtraSuggestionEnabled("mark")
         and not Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild") then
-        local id = addon.Compat and addon.Compat.HighestKnownSpellID(1126)
-        local name = id and addon.SpellName(id)
-        if id and name and addon.CheckCastable({
-                SpellID = id, SpellName = name, EnemyTargetNeeded = false,
-                Unit = "player", NoRangeCheck = true,
-            }) then
-            return { spellID = id, color = "Utility" }
-        end
+        local s = trySuggestSelfSpell(1126)
+        if s then return s end
     end
     if Druid:IsExtraSuggestionEnabled("thorns")
         and not Druid.IsPlayerBuffActive(467, "thorns", "Thorns") then
-        local id = addon.Compat and addon.Compat.HighestKnownSpellID(467)
-        local name = id and addon.SpellName(id)
-        if id and name and addon.CheckCastable({
-                SpellID = id, SpellName = name, EnemyTargetNeeded = false,
-                Unit = "player", NoRangeCheck = true,
-            }) then
-            return { spellID = id, color = "Utility" }
-        end
+        local s = trySuggestSelfSpell(467)
+        if s then return s end
     end
     return nil
+end
+
+local function smartFormAndExtraSuggestion(env)
+    local swimming = playerIsSwimming()
+    local form = env.form
+    local now = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+    local favForm = Druid.GetFavoriteFeralForm()
+    local favSpellID = formRestoreSpellID(favForm)
+
+    if form == "AQUATIC" then
+        wasInAquaticForm = true
+        if pendingRestoreForm == nil and lastLandForm and lastLandForm ~= "TRAVEL" then
+            pendingRestoreForm = lastLandForm
+        end
+    end
+
+    -- A) IN WATER (swimming):
+    if swimming then
+        runningSince = nil
+        -- Rule 5: Inside water + enemy target selected at melee range -> immediately shift into Cat/Bear!
+        if env.spec == "FER" and env.hasActiveEnemy and env.inMeleeRange == true then
+            if form ~= "CAT" and form ~= "BEAR" then
+                return trySuggestSelfSpell(favSpellID)
+            end
+            return nil
+        end
+        -- Otherwise, out of combat in water -> Aquatic Form (1066)
+        if Druid:IsExtraSuggestionEnabled("aquatic") and not env.inCombat and form ~= "AQUATIC" then
+            local sug = trySuggestSelfSpell(1066)
+            if sug then
+                if pendingRestoreForm == nil then
+                    pendingRestoreForm = (lastLandForm and lastLandForm ~= "TRAVEL") and lastLandForm or form
+                end
+                return sug
+            end
+        end
+        return nil
+    end
+
+    -- B) CURRENTLY IN TRAVEL FORM (on land):
+    -- Rule 4: Do NOT leave Travel Form just because you entered combat;
+    -- ONLY switch to favorite Feral form (Bear/Cat) when in combat + melee + enemy target!
+    if form == "TRAVEL" then
+        runningSince = nil
+        if env.spec == "FER" and env.inCombat and env.hasActiveEnemy and env.inMeleeRange == true then
+            return trySuggestSelfSpell(favSpellID)
+        end
+        return nil
+    end
+
+    -- C) RUNNING OUTDOORS >= 4s -> TRAVEL FORM (783):
+    -- Rule 4: When unmounted, outdoors, not swimming, running for 4s continuously
+    -- (and NOT actively fighting an enemy in melee), recommend Travel Form.
+    local inMeleeFight = env.inCombat and env.hasActiveEnemy and env.inMeleeRange == true
+    if Druid:IsExtraSuggestionEnabled("travel") and env.isOutdoors and env.isMoving and not inMeleeFight and not env.isStealthed then
+        if not runningSince then runningSince = now end
+        if (now - runningSince) >= TRAVEL_RUN_DELAY then
+            local sug = trySuggestSelfSpell(783)
+            if sug then return sug end
+        end
+    else
+        runningSince = nil
+    end
+
+    -- D) MISSING EXTRA BUFFS (Mark of the Wild / Thorns) — never force dropping Bear/Cat in combat:
+    local missingBuff = nil
+    if not (env.inCombat and (form == "CAT" or form == "BEAR")) and not env.isStealthed then
+        missingBuff = needsAnyExtraBuff()
+    end
+
+    -- E) RESTORE PREVIOUS FORM after leaving water OR after casting a buff (Rule 3 + Aquatic):
+    if wasInAquaticForm or (pendingRestoreForm ~= nil and pendingRestoreUntil > 0) then
+        -- If leaving water while still in Aquatic and previous form was HUMANOID, cancel Aquatic
+        if wasInAquaticForm and (not pendingRestoreForm or pendingRestoreForm == "HUMANOID") then
+            if form == "AQUATIC" and not env.inCombat then
+                local sug = trySuggestSelfSpell(1066)
+                if sug then return sug end
+            end
+            wasInAquaticForm = false
+            pendingRestoreForm = nil
+            pendingRestoreUntil = 0
+        elseif pendingRestoreForm and form == pendingRestoreForm then
+            -- Already back in the previous form!
+            wasInAquaticForm = false
+            pendingRestoreForm = nil
+            pendingRestoreUntil = 0
+            lastLandForm = form
+        else
+            -- If a buff is still missing (e.g. just cast Mark, still need Thorns), finish buffing first!
+            if missingBuff then
+                pendingRestoreUntil = now + 15
+                return missingBuff
+            end
+            if pendingRestoreUntil == 0 then
+                pendingRestoreUntil = now + 15
+            end
+            if now < pendingRestoreUntil and pendingRestoreForm then
+                if not env.inCombat or (env.hasActiveEnemy and env.inMeleeRange == true) then
+                    local sug = trySuggestSelfSpell(formRestoreSpellID(pendingRestoreForm))
+                    if sug then return sug end
+                end
+            else
+                wasInAquaticForm = false
+                pendingRestoreForm = nil
+                pendingRestoreUntil = 0
+            end
+        end
+    end
+
+    -- Track current land form (for future water/buff restore)
+    if form == "BEAR" or form == "CAT" or form == "MOONKIN" or form == "HUMANOID" then
+        lastLandForm = form
+    end
+
+    -- Return missing buff (Mark/Thorns) if applicable
+    if missingBuff then
+        return missingBuff
+    end
+
+    return nil
+end
+
+local function nextExtraSuggestion(env)
+    return smartFormAndExtraSuggestion(env)
 end
 
 function Druid:GetSuggestion()
@@ -529,6 +688,7 @@ if addon.RotationEditor and addon.RotationEditor.Attach then
         { key = "mark",    labelKey = "druid_extra_mark",    fallback = "Mark of the Wild" },
         { key = "thorns",  labelKey = "druid_extra_thorns",  fallback = "Thorns" },
         { key = "aquatic", labelKey = "druid_extra_aquatic", fallback = "Aquatic Form (swimming)" },
+        { key = "travel",  labelKey = "druid_extra_travel",  fallback = "Travel Form (running 4s outdoors)" },
     }
     local function renderExtraTab(scrollChild, mod, rows)
         local y = -4

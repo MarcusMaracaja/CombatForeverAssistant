@@ -42,8 +42,10 @@ if addon.Compat and type(addon.Compat.RegisterSpellFamilies) == "function" then
         { 5211, 6798, 8983 },                                        -- Bash
         { 5487, 9634 },                                              -- Bear / Dire Bear Form
         { 768 },                                                     -- Cat Form
+        { 783 },                                                     -- Travel Form
         { 1066 },                                                    -- Aquatic Form
         { 24858, 24907 },                                            -- Moonkin Form
+        { 5215, 6783, 9913 },                                        -- Prowl (Espreitar)
         { 8936, 8938, 8939, 8940, 8941, 9750, 9856, 9857, 9858, 26980 }, -- Regrowth
         { 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299, 26981 }, -- Rejuvenation
         { 5185, 5186, 5187, 5188, 5189, 6778, 8903, 9758, 9888, 9889, 25297, 26978, 26979 }, -- Healing Touch
@@ -58,6 +60,7 @@ local lastKnownForm = "HUMANOID"
 
 local FORM_BY_SPELL_ID = {
     [768]   = "CAT",
+    [783]   = "TRAVEL",
     [1066]  = "AQUATIC",
     [5487]  = "BEAR",
     [9634]  = "BEAR",
@@ -67,6 +70,7 @@ local FORM_BY_SPELL_ID = {
 
 local FORM_BY_SHAPESHIFT_ID = {
     [1]  = "CAT",
+    [3]  = "TRAVEL",
     [4]  = "AQUATIC",
     [5]  = "BEAR",
     [8]  = "BEAR",
@@ -136,6 +140,10 @@ function Druid.ActiveForm()
     if addon.HasBuff("player", 1066) then
         lastKnownForm = "AQUATIC"
         return "AQUATIC"
+    end
+    if addon.HasBuff("player", 783) then
+        lastKnownForm = "TRAVEL"
+        return "TRAVEL"
     end
     if addon.HasBuff("player", 24858) or addon.HasBuff("player", 24907) then
         lastKnownForm = "MOONKIN"
@@ -314,8 +322,10 @@ P["bal_aoe"] = {
     fn = function(env) return P["bal_enemy"].fn(env) and env.isAoE end,
 }
 
--- Feral: Bear Form (Tank) predicates — active ONLY when player is in Bear Form
+-- Feral: Bear Form (Tank) predicates — active ONLY when player is in Bear Form.
+-- Melee attacks require being in melee range (never suggest melee abilities when far from target).
 local function inBearEnemy(env) return env.form == "BEAR" and env.hasActiveEnemy end
+local function inBearMelee(env) return inBearEnemy(env) and env.inMeleeRange == true end
 
 P["bear_frenzied_regen"] = {
     label = LBL("Urso: vida <= 50% e raiva >= 10", "Bear: HP <= 50% and rage >= 10"),
@@ -347,7 +357,7 @@ P["bear_needs_taunt"] = {
 P["bear_needs_bash"] = {
     label = LBL("Urso: alvo conjurando (interromper)", "Bear: target casting (interrupt)"),
     fn = function(env)
-        return inBearEnemy(env) and env.inCombat and env.targetInterruptible and env.isMelee ~= false
+        return inBearMelee(env) and env.inCombat and env.targetInterruptible
     end,
 }
 P["bear_needs_faerie_fire"] = {
@@ -356,24 +366,32 @@ P["bear_needs_faerie_fire"] = {
 }
 P["bear_needs_demo"] = {
     label = LBL("Urso: sem Rugido Desmoralizante", "Bear: Demoralizing Roar missing"),
-    fn = function(env) return inBearEnemy(env) and not env.targetDebuffDemoralizingRoar end,
+    fn = function(env) return inBearMelee(env) and not env.targetDebuffDemoralizingRoar end,
 }
 P["bear_needs_mangle"] = {
     label = LBL("Urso: sem Destroçar", "Bear: Mangle missing"),
-    fn = function(env) return inBearEnemy(env) and not env.targetDebuffMangleBear end,
+    fn = function(env) return inBearMelee(env) and not env.targetDebuffMangleBear end,
 }
 P["bear_aoe"] = {
     label = LBL("Urso: múltiplos inimigos (AoE)", "Bear: multiple enemies (AoE)"),
-    fn = function(env) return inBearEnemy(env) and env.isAoE end,
+    fn = function(env) return inBearMelee(env) and env.isAoE end,
 }
 P["bear_maul"] = {
     label = LBL("Urso: Malho (raiva >= 15)", "Bear: Maul (rage >= 15)"),
-    fn = function(env) return inBearEnemy(env) and (env.rage == nil or env.rage >= 15) end,
+    fn = function(env) return inBearMelee(env) and (env.rage == nil or env.rage >= 15) end,
 }
 
--- Feral: Cat Form (Melee DPS) predicates — active ONLY when player is in Cat Form
+-- Feral: Cat Form (Melee DPS) predicates — active ONLY when player is in Cat Form.
+-- Melee abilities require being in melee range; Prowl works at any distance out of combat.
 local function inCatEnemy(env) return env.form == "CAT" and env.hasActiveEnemy end
+local function inCatMelee(env) return inCatEnemy(env) and env.inMeleeRange == true end
 
+P["cat_needs_prowl"] = {
+    label = LBL("Gato: Espreitar (fora de combate, com alvo)", "Cat: Prowl (out of combat, enemy target)"),
+    fn = function(env)
+        return inCatEnemy(env) and not env.inCombat and not env.isStealthed
+    end,
+}
 P["cat_low_health"] = {
     label = LBL("Gato: vida <= 40%", "Cat: HP <= 40%"),
     fn = function(env)
@@ -384,29 +402,29 @@ P["cat_low_health"] = {
 P["cat_tigers_fury"] = {
     label = LBL("Gato: energia <= 40 e Fúria do Tigre", "Cat: energy <= 40 and Tiger's Fury"),
     fn = function(env)
-        return inCatEnemy(env) and (env.energy == nil or env.energy <= 40) and not env.tigerFuryActive
+        return inCatMelee(env) and (env.energy == nil or env.energy <= 40) and not env.tigerFuryActive
     end,
 }
 P["cat_needs_faerie_fire"] = {
     label = LBL("Gato: sem Fogo Feérico (Feral)", "Cat: Feral Faerie Fire missing"),
-    fn = function(env) return inCatEnemy(env) and not env.targetDebuffFaerieFireFeral end,
+    fn = function(env) return inCatEnemy(env) and not env.isStealthed and not env.targetDebuffFaerieFireFeral end,
 }
 P["cat_needs_mangle"] = {
     label = LBL("Gato: sem Destroçar", "Cat: Mangle missing"),
     fn = function(env)
-        return inCatEnemy(env) and (env.combo or 0) < 5 and not env.targetDebuffMangleCat
+        return inCatMelee(env) and (env.combo or 0) < 5 and not env.targetDebuffMangleCat
     end,
 }
 P["cat_needs_rake"] = {
     label = LBL("Gato: sem Estraçalhar (Rake)", "Cat: Rake missing"),
     fn = function(env)
-        return inCatEnemy(env) and (env.combo or 0) < 5 and not env.targetDebuffRake
+        return inCatMelee(env) and (env.combo or 0) < 5 and not env.targetDebuffRake
     end,
 }
 P["cat_needs_rip"] = {
     label = LBL("Gato: 5 pontos de combo, sem Rasgar (Rip)", "Cat: 5 combo points, Rip missing"),
     fn = function(env)
-        return inCatEnemy(env) and (env.combo or 0) >= 5
+        return inCatMelee(env) and (env.combo or 0) >= 5
             and not env.targetDebuffRip
             and (not env.targetHP or env.targetHP > 20)
     end,
@@ -414,7 +432,7 @@ P["cat_needs_rip"] = {
 P["cat_can_bite"] = {
     label = LBL("Gato: Mordida Feroz (5 CP ou execução)", "Cat: Ferocious Bite (5 CP or execute)"),
     fn = function(env)
-        if not inCatEnemy(env) then return false end
+        if not inCatMelee(env) then return false end
         local cp = env.combo or 0
         if env.energy ~= nil and env.energy < 35 then return false end
         if cp >= 5 and env.targetDebuffRip then return true end
@@ -425,13 +443,13 @@ P["cat_can_bite"] = {
 P["cat_shred_behind"] = {
     label = LBL("Gato: atrás do alvo (< 5 CP, Retalhar)", "Cat: behind target (< 5 CP, Shred)"),
     fn = function(env)
-        return inCatEnemy(env) and (env.combo or 0) < 5 and env.canAttackBehind == true
+        return inCatMelee(env) and (env.combo or 0) < 5 and env.canAttackBehind == true
     end,
 }
 P["cat_builder"] = {
     label = LBL("Gato: gerar pontos de combo (< 5 CP)", "Cat: build combo points (< 5 CP)"),
     fn = function(env)
-        return inCatEnemy(env) and (env.combo or 0) < 5
+        return inCatMelee(env) and (env.combo or 0) < 5
     end,
 }
 

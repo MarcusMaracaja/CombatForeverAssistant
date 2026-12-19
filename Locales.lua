@@ -150,6 +150,7 @@ local strings = {
     ["druid_extra_mark"]              = { en = "Mark of the Wild / Gift of the Wild", pt = "Marca do Indomado / Dom da Natureza" },
     ["druid_extra_thorns"]            = { en = "Thorns", pt = "Espinhos" },
     ["druid_extra_aquatic"]           = { en = "Aquatic Form (auto while swimming)", pt = "Forma Aquática (automática ao nadar)" },
+    ["druid_extra_travel"]            = { en = "Travel Form (auto after running 4s outdoors)", pt = "Forma de Viagem (automática após correr 4s ao ar livre)" },
     ["priest_tab"]                    = { en = "Priest", pt = "Sacerdote" },
     ["priest_enabled"]                = { en = "Enable Priest recommendations", pt = "Ativar recomendações do Sacerdote" },
     ["priest_spec_header"]            = { en = "Talent specialization", pt = "Especialização de talentos" },

@@ -36,6 +36,8 @@ Druid.RotationSpecs.FER = {
             condition = "bear_maul",           opts = { noRange = true } },
 
         -- === CAT FORM (MELEE DPS) ===
+        { id = "prowl",                 spellID = 5215,  name = "Prowl",                 color = "Utility",
+            condition = "cat_needs_prowl",     opts = { noEnemy = true, noRange = true } },
         { id = "barkskin_cat",          spellID = 22812, name = "Barkskin",              color = "Defensive",
             condition = "cat_low_health",      opts = { noEnemy = true, noRange = true } },
         { id = "tigers_fury",           spellID = 5217,  name = "Tiger's Fury",          color = "Damage",

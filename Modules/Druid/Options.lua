@@ -84,6 +84,12 @@ local function BuildDruidTab(host)
     checkbox(L["druid_extra_thorns"], Druid:IsExtraSuggestionEnabled("thorns"), function(enabled)
         Druid:SetExtraSuggestionEnabled("thorns", enabled)
     end)
+    checkbox(L["druid_extra_aquatic"], Druid:IsExtraSuggestionEnabled("aquatic"), function(enabled)
+        Druid:SetExtraSuggestionEnabled("aquatic", enabled)
+    end)
+    checkbox(L["druid_extra_travel"], Druid:IsExtraSuggestionEnabled("travel"), function(enabled)
+        Druid:SetExtraSuggestionEnabled("travel", enabled)
+    end)
     setContentHeight(-y + 12)
 end
 
