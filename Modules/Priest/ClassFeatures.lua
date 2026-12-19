@@ -243,26 +243,28 @@ function Priest.RecordCast(spellID)
     if not spellID then return end
     local t = now()
     local buffs = {
-        { 1243,  "fortitude",         1800 },
-        { 21562, "fortitude",         3600 },
-        { 588,   "inner_fire",        600  },
-        { 14752, "divine_spirit",     1800 },
-        { 27681, "divine_spirit",     3600 },
-        { 976,   "shadow_protection", 600  },
-        { 27683, "shadow_protection", 1200 },
-        { 6346,  "fear_ward",         180  },
-        { 15473, "shadowform",        nil  },
-        { 15286, "vampiric_embrace",  30   },
-        { 14751, "inner_focus",       15   },
-        { 10060, "power_infusion",    15   },
-        { 17,    "pw_shield",         30   },
+        { 1243,  "fortitude",         1800, true  },
+        { 21562, "fortitude",         3600, true  },
+        { 588,   "inner_fire",        600,  false },
+        { 14752, "divine_spirit",     1800, true  },
+        { 27681, "divine_spirit",     3600, true  },
+        { 976,   "shadow_protection", 600,  true  },
+        { 27683, "shadow_protection", 1200, true  },
+        { 6346,  "fear_ward",         180,  true  },
+        { 15473, "shadowform",        nil,  false },
+        { 15286, "vampiric_embrace",  30,   false },
+        { 14751, "inner_focus",       15,   false },
+        { 10060, "power_infusion",    15,   true  },
+        { 17,    "pw_shield",         30,   true  },
     }
+    local friendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther() or false
     local allyUnit = (UnitExists("target") and addon.Healer and addon.Healer.IsUnitFriendlyPlayer("target")
         and not (addon.UnitIsSame and addon.UnitIsSame("target", "player")))
         and "target" or "player"
     for _, info in ipairs(buffs) do
         if Priest.SameFamily(spellID, info[1]) then
-            if info[1] ~= 17 or allyUnit == "player" then
+            local canAffectSelf = (not info[4]) or (not friendlyOther and allyUnit == "player")
+            if canAffectSelf then
                 Priest.BuffBeliefs[info[2]] = {
                     expires = info[3] and (t + info[3]) or nil,
                     appliedAt = t,

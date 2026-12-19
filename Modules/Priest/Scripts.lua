@@ -378,9 +378,9 @@ local function nextExtraSuggestion(env)
         if sug then return sug end
     end
 
-    -- Avoid suggesting long raid buffs mid-combat if in Shadowform or busy;
-    -- out of combat (or if missing) suggest Fortitude / Spirit / Shadow Prot / Fear Ward.
-    if not env.inCombat then
+    -- Avoid suggesting targetable self-buffs while targeting a friendly NPC / another ally
+    -- (pressing them would buff the NPC instead of the player and loop).
+    if not env.inCombat and not (addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()) then
         if Priest:IsExtraSuggestionEnabled("fortitude")
             and not Priest.IsBuffActive(1243, "fortitude", "Fortitude") then
             local sug = canSuggestSelfSpell(1243)

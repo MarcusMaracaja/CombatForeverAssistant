@@ -141,6 +141,24 @@ function addon.UnitIsSame(unit, other)
     return same == true
 end
 
+-- Returns true when "target" is a friendly unit OTHER than the player (friendly NPC,
+-- quest giver, vendor, pet, or another friendly player). Used so self-buff prompts
+-- (Mark of the Wild, Thorns, Fortitude, etc.) don't trigger while targeting an NPC/ally
+-- (which would cast the buff onto the NPC instead of the player and loop forever).
+function addon.TargetIsFriendlyOther()
+    if not UnitExists("target") then return false end
+    if addon.UnitIsSame("target", "player") then return false end
+    if type(UnitIsFriend) == "function" then
+        local ok, isFriend = pcall(UnitIsFriend, "player", "target")
+        if ok and addon.SafeBoolean(isFriend, false) == true then return true end
+    end
+    if type(UnitCanAssist) == "function" then
+        local ok, canAssist = pcall(UnitCanAssist, "player", "target")
+        if ok and addon.SafeBoolean(canAssist, false) == true then return true end
+    end
+    return false
+end
+
 function addon.TargetUsesMana()
     if not UnitExists("target") then return false end
     local ok, t = pcall(UnitPowerType, "target")

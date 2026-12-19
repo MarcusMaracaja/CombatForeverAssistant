@@ -211,11 +211,16 @@ function Druid.RegisterCast(spellID)
     if not id then return end
     local now = addon.SafeNumber(GetTime(), 0) or 0
 
+    local friendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
     if sameFamily(id, 1126) or sameFamily(id, 21849) then
-        Druid.buffBeliefs.mark_of_the_wild = { expires = now + 1800 }
+        if not friendlyOther then
+            Druid.buffBeliefs.mark_of_the_wild = { expires = now + 1800 }
+        end
         return
     elseif sameFamily(id, 467) then
-        Druid.buffBeliefs.thorns = { expires = now + 600 }
+        if not friendlyOther then
+            Druid.buffBeliefs.thorns = { expires = now + 600 }
+        end
         return
     elseif sameFamily(id, 5217) then
         Druid.buffBeliefs.tiger_fury = { expires = now + 6 }

@@ -1562,11 +1562,13 @@ function Consumables.GetSuggestions()
 
     -- 3) Long-duration (5+ min) bonus potions, elixirs, flasks and scrolls
     if cfg.bonusEnabled and not env.mounted then
+        -- Scrolls cast onto a friendly target if one is selected (wasting the scroll on an NPC/ally).
+        local friendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
         local bestByCategory = {}
         for _, entry in pairs(owned) do
             local lb = entry.meta and entry.meta.longBuff
             if lb and itemIsEligibleToShow(entry, env.bagOpen) then
-                local groupAllowed = (lb.group == "scroll" and cfg.bonusScrolls ~= false)
+                local groupAllowed = (lb.group == "scroll" and cfg.bonusScrolls ~= false and not friendlyOther)
                     or (lb.group ~= "scroll" and cfg.bonusElixirs ~= false)
                 if groupAllowed and not isLongBuffActive(entry, aurasByID, aurasByName) then
                     local curBest = bestByCategory[lb.category]

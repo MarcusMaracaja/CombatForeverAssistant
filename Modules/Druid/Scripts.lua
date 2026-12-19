@@ -94,11 +94,13 @@ tracker:SetScript("OnEvent", function(_, event, ...)
                 pendingRestoreForm = nil
                 pendingRestoreUntil = 0
             elseif sid and BUFF_RESTORE_SPELLS[sid] then
-                -- After casting a buff (Mark / Gift / Thorns), remember to return to last form
-                local prevForm = lastLandForm
-                if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
-                    pendingRestoreForm = prevForm
-                    pendingRestoreUntil = nowT + 15
+                -- After casting a self-buff (Mark / Gift / Thorns) on ourselves, remember to return to last form
+                if not (addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()) then
+                    local prevForm = lastLandForm
+                    if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
+                        pendingRestoreForm = prevForm
+                        pendingRestoreUntil = nowT + 15
+                    end
                 end
             end
             pcall(Druid.RegisterCast, spellID)
@@ -482,6 +484,11 @@ local function trySuggestSelfSpell(spellID)
 end
 
 local function needsAnyExtraBuff()
+    -- Never recommend self-buffs while targeting a friendly NPC or another ally:
+    -- pressing the spell would cast it on the NPC instead of on the player and loop.
+    if addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther() then
+        return nil
+    end
     if Druid:IsExtraSuggestionEnabled("mark")
         and not Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild") then
         local s = trySuggestSelfSpell(1126)
