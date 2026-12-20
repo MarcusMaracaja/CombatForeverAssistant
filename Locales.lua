@@ -263,6 +263,7 @@ local strings = {
     ["rot_axis_range"]                = { en = "4. Range", pt = "4. Alcance" },
     ["rot_axis_resource"]             = { en = "5. Resource", pt = "5. Recurso" },
     ["rot_axis_aoe"]                  = { en = "6. Area", pt = "6. Área" },
+    ["rot_axis_cc"]                   = { en = "7. Control (CC)", pt = "7. Controle (CC)" },
     ["axis_both"]                     = { en = "Both", pt = "Ambos" },
     ["axis_any"]                      = { en = "Any", pt = "Qualquer" },
     ["axis_in_combat"]                = { en = "In combat", pt = "Em combate" },
@@ -281,6 +282,12 @@ local strings = {
     ["axis_combo5"]                   = { en = "Combo points >= 5", pt = "Pontos de combo >= 5" },
     ["axis_aoe_2"]                    = { en = "AoE (2+)", pt = "Área (2+)" },
     ["axis_single"]                   = { en = "Single target", pt = "Alvo único" },
+    ["axis_cc_any"]                   = { en = "Out of control (any CC)", pt = "Fora de controle (qualquer CC)" },
+    ["axis_cc_stun"]                  = { en = "Stunned (Stun)", pt = "Atordoado (Stun)" },
+    ["axis_cc_sleep"]                 = { en = "Sleeping (Sleep)", pt = "Dormindo (Sono)" },
+    ["axis_cc_fear_sleep"]            = { en = "Fear / Charm / Sleep", pt = "Medo / Encanto / Sono" },
+    ["axis_cc_root"]                  = { en = "Rooted / Immobilized", pt = "Enraizado (Root)" },
+    ["axis_cc_any_or_root"]           = { en = "Out of control or Rooted", pt = "Fora de controle ou Enraizado" },
 
     -- Food, Potions, Items tab
     ["cons_section_food_drink"]       = { en = "Food & Water (out of combat, standing still)", pt = "Comida e Água (fora de combate, parado)" },

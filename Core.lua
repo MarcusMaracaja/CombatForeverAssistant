@@ -288,13 +288,51 @@ pcall(frame.RegisterEvent, frame, "TRAIT_CONFIG_UPDATED")
 pcall(frame.RegisterEvent, frame, "PLAYER_TALENT_UPDATE")
 
 local lastEquipmentErrorPrint = 0
+local CC_BREAK_RACIAL_CONDS = {
+    cc_break = true,
+    cc_break_stun = true,
+    cc_break_fear_sleep = true,
+    cc_break_root = true,
+}
+
+-- High-priority CC-break racial check (Human Will to Survive, Undead Will of the Forsaken,
+-- Gnome Escape Artist): fires immediately on matching CC across ALL classes, even over
+-- queued rotation skills and even without an enemy target selected.
+local function getUrgentCCBreakRacial()
+    if type(UnitRace) ~= "function" then return nil end
+    local okR, _, raceToken = pcall(UnitRace, "player")
+    if not okR or type(raceToken) ~= "string" then return nil end
+    local lower = raceToken:lower()
+    raceToken = (addon.RacialTokenAliases and addon.RacialTokenAliases[lower]) or raceToken
+    local data = addon.RacialData and addon.RacialData[raceToken]
+    if not data or not data.spellID or not CC_BREAK_RACIAL_CONDS[data.condition] then return nil end
+    if not addon:ShouldUseRacial(raceToken, nil) then return nil end
+    local knownID = (addon.Compat and addon.Compat.HighestKnownSpellID
+        and addon.Compat.HighestKnownSpellID(data.spellID)) or data.spellID
+    local known = addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(knownID)
+    if known == false then return nil end
+    local spellName = addon.SpellName and addon.SpellName(knownID)
+    if spellName and addon.IsPressSuppressed and addon:IsPressSuppressed(spellName) then return nil end
+    if addon.IsSpellOnCD and addon:IsSpellOnCD(knownID) then return nil end
+    return { spellID = knownID, color = data.color or "Defensive" }
+end
+
 local function updateSuggestionDisplay(suggestion, module)
     local suggestions = {}
+    local urgentRacial = getUrgentCCBreakRacial()
+    if urgentRacial then
+        suggestions[#suggestions + 1] = urgentRacial
+    end
     if type(suggestion) == "table" then
-        suggestions[#suggestions + 1] = suggestion
+        if not (urgentRacial and suggestion.kind ~= "item" and suggestion.spellID == urgentRacial.spellID) then
+            suggestions[#suggestions + 1] = suggestion
+        end
         if type(suggestion.additional) == "table" then
             for _, extra in ipairs(suggestion.additional) do
-                suggestions[#suggestions + 1] = extra
+                if not (urgentRacial and type(extra) == "table" and extra.kind ~= "item"
+                    and extra.spellID == urgentRacial.spellID) then
+                    suggestions[#suggestions + 1] = extra
+                end
             end
         end
     end
@@ -506,6 +544,7 @@ local FAMILIES = {
     { 17364 },                                                   -- Stormstrike
     { 16166 },                                                   -- Lightning Mastery
     { 425336 },                                                  -- Rage of the Farseer
+    { 1259718, 59752 },                                          -- Will to Survive / Every Man for Himself (Human)
 }
 local familyOf = {}
 for _, fam in ipairs(FAMILIES) do
@@ -901,6 +940,9 @@ addon.FilterAxes = {
                   { 4, "axis_rage40" }, { 5, "axis_energy40" }, { 6, "axis_combo5" } } },
     { key = "aoe",      labelKey = "rot_axis_aoe",
       options = { { 1, "axis_aoe_2" }, { 2, "axis_single" } } },
+    { key = "cc",       labelKey = "rot_axis_cc",
+      options = { { 1, "axis_cc_any" }, { 2, "axis_cc_stun" }, { 3, "axis_cc_sleep" },
+                  { 4, "axis_cc_fear_sleep" }, { 5, "axis_cc_root" }, { 6, "axis_cc_any_or_root" } } },
 }
 
 local FILTER_EVALS = {
@@ -958,6 +1000,20 @@ local FILTER_EVALS = {
     aoe      = function(env, v)
         if v == 1 then return env.isAoE and true or false end
         if v == 2 then return not env.isAoE and true or false end
+        return true
+    end,
+    cc       = function(_, v)
+        if type(addon.GetPlayerControlState) ~= "function" then return false end
+        local st = addon.GetPlayerControlState()
+        if v == 1 then return st.outOfControl == true end
+        if v == 2 then return st.stunned == true or (st.outOfControl == true and not st.hasSpecificType) end
+        if v == 3 then return st.sleeping == true or (st.outOfControl == true and not st.hasSpecificType) end
+        if v == 4 then
+            return st.feared == true or st.charmed == true or st.sleeping == true
+                or (st.outOfControl == true and not st.hasSpecificType)
+        end
+        if v == 5 then return st.rooted == true end
+        if v == 6 then return st.outOfControl == true or st.rooted == true end
         return true
     end,
 }
@@ -1300,14 +1356,18 @@ end
 --     "combat"          — sugere só em combate (ex: Berserking, Blood Fury)
 --     "out_of_combat"   — sugere só fora de combate (ex: Shadowmeld)
 --     "interrupt"       — sugere se o alvo está castando (ex: War Stomp)
---     "cc_break"        — sugere em combate com inimigo (CC break: Will to Survive, Escape Artist, Will of the Forsaken)
+--     "cc_break"            — sugere quando jogador está fora de controle (qualquer CC)
+--     "cc_break_stun"       — sugere quando jogador está atordoado / stun (Human: Will to Survive)
+--     "cc_break_fear_sleep" — sugere quando jogador está em medo, encanto ou sono (Undead: Will of the Forsaken)
+--     "cc_break_root"       — sugere quando jogador está enraizado (Gnome: Escape Artist)
 -- Racial NUNCA trava a rotação normal: módulos chamam como baixa prioridade
--- (apenas dispara quando nada mais foi sugerido neste tick).
+-- (apenas dispara quando nada mais foi sugerido neste tick), exceto raciais de
+-- quebra de CC que acendem com alta prioridade ao detectar perda de controle.
 -- IDs confirmados no WoW Forever (wowhead.com/forever, 2026-11-19).
 -- ---------------------------------------------------------------------------
 addon.RacialData = {
     Human = {
-        spellID = 1259718, condition = "cc_break", color = "Utility",
+        spellID = 1259718, condition = "cc_break_stun", color = "Defensive",
         classes = { WARRIOR = true, PALADIN = true, ROGUE = true, MAGE = true, WARLOCK = true, PRIEST = true, HUNTER = true },
     }, -- Will to Survive (remove stuns)
     Dwarf = {
@@ -1319,7 +1379,7 @@ addon.RacialData = {
         classes = { WARRIOR = true, ROGUE = true, HUNTER = true, DRUID = true, PRIEST = true },
     }, -- Shadowmeld (stealth parado, drop de threat)
     Gnome = {
-        spellID = 20589, condition = "cc_break", color = "Utility",
+        spellID = 20589, condition = "cc_break_root", color = "Defensive",
         classes = { WARRIOR = true, ROGUE = true, MAGE = true, WARLOCK = true, PRIEST = true },
     }, -- Escape Artist (remove roots/snares + 3s imunidade)
     Orc = {
@@ -1327,11 +1387,11 @@ addon.RacialData = {
         classes = { WARRIOR = true, HUNTER = true, ROGUE = true, MAGE = true, WARLOCK = true, SHAMAN = true },
     }, -- Blood Fury (+10% AP/SP por 15s)
     Scourge = {
-        spellID = 7744, condition = "cc_break", color = "Utility",
+        spellID = 7744, condition = "cc_break_fear_sleep", color = "Defensive",
         classes = { WARRIOR = true, ROGUE = true, MAGE = true, PRIEST = true, WARLOCK = true, PALADIN = true },
     }, -- Will of the Forsaken (remove charm/fear/sleep) — alias de Undead
     Undead = {
-        spellID = 7744, condition = "cc_break", color = "Utility",
+        spellID = 7744, condition = "cc_break_fear_sleep", color = "Defensive",
         classes = { WARRIOR = true, ROGUE = true, MAGE = true, PRIEST = true, WARLOCK = true, PALADIN = true },
     }, -- Will of the Forsaken (remove charm/fear/sleep)
     Tauren = {
@@ -1396,8 +1456,25 @@ function addon:ShouldUseRacial(raceToken, env)
         return env and env.targetCasting == true or false
     end
     if cond == "cc_break" then
-        -- só faz sentido em combate com inimigo presente (o player decide se está CC'd)
-        return env and env.inCombat == true and env.hasActiveEnemy == true or false
+        return addon.IsPlayerOutOfControl and addon.IsPlayerOutOfControl() or false
+    end
+    if cond == "cc_break_stun" then
+        if type(addon.GetPlayerControlState) == "function" then
+            local st = addon.GetPlayerControlState()
+            return st.stunned == true or (st.outOfControl == true and not st.hasSpecificType)
+        end
+        return false
+    end
+    if cond == "cc_break_fear_sleep" then
+        if type(addon.GetPlayerControlState) == "function" then
+            local st = addon.GetPlayerControlState()
+            return st.feared == true or st.charmed == true or st.sleeping == true
+                or (st.outOfControl == true and not st.hasSpecificType)
+        end
+        return false
+    end
+    if cond == "cc_break_root" then
+        return addon.IsPlayerRooted and addon.IsPlayerRooted() or false
     end
     return false
 end
@@ -2469,6 +2546,12 @@ SlashCmdList["COMBATFOREVERASSISTANT"] = function(msg)
             mod:DebugRotation()
         else
             print("|cff44ddff[CFA]|r Módulo Warrior indisponível.")
+        end
+    elseif msg == "cc" then
+        if addon.DebugControlState then
+            addon.DebugControlState()
+        else
+            print("|cff44ddff[CFA]|r Diagnóstico de CC indisponível.")
         end
     elseif msg == "key" then
         addon.db.keyButton = not addon.db.keyButton

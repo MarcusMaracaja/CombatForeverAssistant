@@ -1144,3 +1144,319 @@ function addon.DebugDumpResources(spellID)
     end
     P("===== FIM DIAGNÓSTICO =====")
 end
+
+-- ---------------------------------------------------------------------------
+-- Player Loss-of-Control / Crowd Control detection (global, secret-safe).
+-- Used by FilterAxes ("7. Controle (CC)") for Equipment (PvP Medallions),
+-- rotation editors, and CC-break racials (Human Will to Survive, Undead
+-- Will of the Forsaken, Gnome Escape Artist).
+--
+-- Multi-layer detection:
+--   1) C_LossOfControl (GetActiveLossOfControlDataCount / Data)
+--   2) HasFullControl() (built-in client boolean)
+--   3) C_UnitAuras harmful debuffs on "player" (curated Vanilla/Forever IDs +
+--      normalized ptBR/enUS debuff names when readable)
+-- ---------------------------------------------------------------------------
+local CC_STUN_IDS = {
+    [853] = true, [5588] = true, [5589] = true, [10308] = true,         -- Hammer of Justice
+    [408] = true, [8643] = true,                                         -- Kidney Shot
+    [1833] = true,                                                       -- Cheap Shot
+    [5211] = true, [6798] = true, [8983] = true,                         -- Bash
+    [9005] = true, [9823] = true, [9827] = true,                         -- Pounce
+    [24394] = true,                                                      -- Intimidation
+    [12809] = true,                                                      -- Concussion Blow
+    [20253] = true, [20614] = true, [20615] = true,                      -- Intercept Stun
+    [7922] = true,                                                       -- Charge Stun
+    [20549] = true,                                                      -- War Stomp
+    [15269] = true,                                                      -- Blackout
+    [12355] = true,                                                      -- Impact
+    [20170] = true,                                                      -- Seal of Justice
+    [4068] = true, [19769] = true, [19784] = true, [835] = true,         -- Grenades / Tidal Charm
+    [16922] = true, [12798] = true, [5530] = true,                       -- Starfire / Revenge / Mace Stun
+}
+
+local CC_SLEEP_IDS = {
+    [2637] = true, [18657] = true, [18658] = true,                       -- Hibernate
+    [19386] = true, [24132] = true, [24133] = true,                      -- Wyvern Sting
+    [700] = true, [1090] = true, [2937] = true,                          -- Sleep
+}
+
+local CC_FEAR_IDS = {
+    [5782] = true, [6213] = true, [6215] = true,                         -- Fear
+    [8122] = true, [8124] = true, [10888] = true, [10890] = true,        -- Psychic Scream
+    [5484] = true, [17928] = true,                                       -- Howl of Terror
+    [5246] = true, [20511] = true,                                       -- Intimidating Shout
+    [1513] = true, [14326] = true, [14327] = true,                       -- Scare Beast
+    [6789] = true, [17925] = true, [17926] = true,                       -- Death Coil (horror)
+}
+
+local CC_CHARM_IDS = {
+    [6358] = true,                                                       -- Seduction
+    [605] = true, [10911] = true, [10912] = true,                        -- Mind Control
+}
+
+local CC_INCAP_IDS = {
+    [118] = true, [12824] = true, [12825] = true, [12826] = true,        -- Polymorph
+    [28271] = true, [28272] = true,                                      -- Polymorph (Turtle/Pig)
+    [3355] = true, [14308] = true, [14309] = true,                       -- Freezing Trap
+    [6770] = true, [2070] = true, [11297] = true,                        -- Sap
+    [1776] = true, [1777] = true, [8629] = true, [11285] = true, [11286] = true, -- Gouge
+    [2094] = true,                                                       -- Blind
+    [19503] = true,                                                      -- Scatter Shot
+    [20066] = true,                                                      -- Repentance
+    [33786] = true,                                                      -- Cyclone
+    [710] = true, [18647] = true,                                        -- Banish
+}
+
+local CC_ROOT_IDS = {
+    [339] = true, [1062] = true, [5195] = true, [5196] = true, [9852] = true, [9853] = true, -- Entangling Roots
+    [122] = true, [865] = true, [6131] = true, [10230] = true,           -- Frost Nova
+    [19675] = true,                                                      -- Feral Charge Effect
+    [19306] = true, [20909] = true, [20910] = true,                      -- Counterattack
+    [19229] = true,                                                      -- Improved Wing Clip
+    [12494] = true,                                                      -- Frostbite
+    [13099] = true, [13138] = true, [13120] = true,                      -- Net-o-Matic
+}
+
+local LOC_STUN = { STUN = true, STUN_MECHANIC = true }
+local LOC_SLEEP = { SLEEP = true }
+local LOC_FEAR = { FEAR = true, FEAR_MECHANIC = true, HORROR = true }
+local LOC_CHARM = { CHARM = true, POSSESS = true }
+local LOC_INCAP = {
+    POLYMORPH = true, CONFUSE = true, DISORIENT = true, INCAPACITATE = true,
+    SAP = true, FREEZE = true, CYCLONE = true, BANISH = true,
+    SHACKLE_UNDEAD = true, TURN_UNDEAD = true, PACIFY = true, PACIFYSILENCE = true,
+}
+local LOC_ROOT = { ROOT = true }
+local LOC_SILENCE = { SILENCE = true, SCHOOL_INTERRUPT = true }
+
+local _ccCache = nil
+local _ccCacheTime = 0
+
+local ccTracker = CreateFrame("Frame", "CFA_ControlTracker", UIParent)
+pcall(ccTracker.RegisterEvent, ccTracker, "LOSS_OF_CONTROL_ADDED")
+pcall(ccTracker.RegisterEvent, ccTracker, "LOSS_OF_CONTROL_UPDATE")
+pcall(ccTracker.RegisterUnitEvent, ccTracker, "UNIT_AURA", "player")
+ccTracker:RegisterEvent("PLAYER_ENTERING_WORLD")
+ccTracker:RegisterEvent("PLAYER_DEAD")
+ccTracker:SetScript("OnEvent", function()
+    _ccCache = nil
+    _ccCacheTime = 0
+end)
+
+local function normCCString(s)
+    if type(s) ~= "string" then return "" end
+    if addon.NormalizeTalentName then return addon.NormalizeTalentName(s) end
+    return s:lower()
+end
+
+local function classifyCCByText(norm, st)
+    if norm == "" then return end
+    if norm:find("atord", 1, true) or norm:find("stun", 1, true)
+        or norm:find("golpe baixo", 1, true) or norm:find("cheap shot", 1, true)
+        or norm:find("golpe nos rins", 1, true) or norm:find("kidney shot", 1, true)
+        or norm:find("martelo da just", 1, true) or norm:find("hammer of justice", 1, true) then
+        st.stunned = true; st.outOfControl = true; st.hasSpecificType = true
+    elseif norm:find("dormind", 1, true) or norm:find("sono", 1, true)
+        or norm:find("hibern", 1, true) or norm:find("sleep", 1, true) then
+        st.sleeping = true; st.outOfControl = true; st.hasSpecificType = true
+    elseif norm:find("medo", 1, true) or norm:find("amedront", 1, true)
+        or norm:find("fear", 1, true) or norm:find("terror", 1, true)
+        or norm:find("grito ps", 1, true) or norm:find("psychic scream", 1, true)
+        or norm:find("horror", 1, true) then
+        st.feared = true; st.outOfControl = true; st.hasSpecificType = true
+    elseif norm:find("encant", 1, true) or norm:find("charm", 1, true)
+        or norm:find("sedu", 1, true) or norm:find("controle mental", 1, true)
+        or norm:find("mind control", 1, true) then
+        st.charmed = true; st.outOfControl = true; st.hasSpecificType = true
+    elseif norm:find("polimorf", 1, true) or norm:find("polymorph", 1, true)
+        or norm:find("incapacit", 1, true) or norm:find("desorient", 1, true)
+        or norm:find("disorient", 1, true) or norm:find("confus", 1, true)
+        or norm:find("congel", 1, true) or norm:find("freezing trap", 1, true)
+        or norm:find("aturd", 1, true) or norm == "sap"
+        or norm:find("cegar", 1, true) or norm == "blind"
+        or norm:find("gouge", 1, true)
+        or norm:find("ciclone", 1, true) or norm:find("cyclone", 1, true) then
+        st.incapacitated = true; st.outOfControl = true; st.hasSpecificType = true
+    elseif norm:find("enraiz", 1, true) or norm:find("imobiliz", 1, true)
+        or norm:find("root", 1, true) or norm:find("nova gel", 1, true)
+        or norm:find("frost nova", 1, true) then
+        st.rooted = true; st.hasSpecificType = true
+    end
+end
+
+local function classifyCCBySpellID(sid, st)
+    if not sid then return false end
+    if CC_STUN_IDS[sid] then
+        st.stunned = true; st.outOfControl = true; st.hasSpecificType = true; return true
+    elseif CC_SLEEP_IDS[sid] then
+        st.sleeping = true; st.outOfControl = true; st.hasSpecificType = true; return true
+    elseif CC_FEAR_IDS[sid] then
+        st.feared = true; st.outOfControl = true; st.hasSpecificType = true; return true
+    elseif CC_CHARM_IDS[sid] then
+        st.charmed = true; st.outOfControl = true; st.hasSpecificType = true; return true
+    elseif CC_INCAP_IDS[sid] then
+        st.incapacitated = true; st.outOfControl = true; st.hasSpecificType = true; return true
+    elseif CC_ROOT_IDS[sid] then
+        st.rooted = true; st.hasSpecificType = true; return true
+    end
+    return false
+end
+
+function addon.GetPlayerControlState()
+    local now = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+    if _ccCache and (now - _ccCacheTime) < 0.08 then
+        return _ccCache
+    end
+
+    local st = {
+        outOfControl = false,
+        stunned = false,
+        sleeping = false,
+        feared = false,
+        charmed = false,
+        incapacitated = false,
+        rooted = false,
+        silenced = false,
+        hasSpecificType = false,
+        locCount = 0,
+        fullControl = true,
+    }
+
+    -- Dead, ghost, or on taxi flight is never a CC-break trigger.
+    if type(UnitIsDeadOrGhost) == "function" then
+        local okD, dead = pcall(UnitIsDeadOrGhost, "player")
+        if okD and addon.SafeBoolean(dead, false) == true then
+            _ccCache, _ccCacheTime = st, now
+            return st
+        end
+    end
+    if type(UnitOnTaxi) == "function" then
+        local okT, taxi = pcall(UnitOnTaxi, "player")
+        if okT and addon.SafeBoolean(taxi, false) == true then
+            _ccCache, _ccCacheTime = st, now
+            return st
+        end
+    end
+
+    -- Layer 1: C_LossOfControl (modern Blizzard Loss-of-Control API)
+    if C_LossOfControl and type(C_LossOfControl.GetActiveLossOfControlDataCount) == "function" then
+        local okC, rawCount = pcall(C_LossOfControl.GetActiveLossOfControlDataCount)
+        local count = okC and addon.SafeNumber(rawCount, 0) or 0
+        st.locCount = count
+        if count > 0 and type(C_LossOfControl.GetActiveLossOfControlData) == "function" then
+            for i = 1, count do
+                local okD, data = pcall(C_LossOfControl.GetActiveLossOfControlData, i)
+                if okD and type(data) == "table" then
+                    local locType = addon.SafeString(data.locType, nil)
+                    if locType then locType = locType:upper() end
+                    local sid = addon.SafeNumber(data.spellID, nil)
+                    local disp = addon.SafeString(data.displayText, nil)
+                    if locType and LOC_STUN[locType] then
+                        st.stunned = true; st.outOfControl = true; st.hasSpecificType = true
+                    elseif locType and LOC_SLEEP[locType] then
+                        st.sleeping = true; st.outOfControl = true; st.hasSpecificType = true
+                    elseif locType and LOC_FEAR[locType] then
+                        st.feared = true; st.outOfControl = true; st.hasSpecificType = true
+                    elseif locType and LOC_CHARM[locType] then
+                        st.charmed = true; st.outOfControl = true; st.hasSpecificType = true
+                    elseif locType and LOC_INCAP[locType] then
+                        st.incapacitated = true; st.outOfControl = true; st.hasSpecificType = true
+                    elseif locType and LOC_ROOT[locType] then
+                        st.rooted = true; st.hasSpecificType = true
+                    elseif locType and LOC_SILENCE[locType] then
+                        st.silenced = true; st.hasSpecificType = true
+                    else
+                        local matched = classifyCCBySpellID(sid, st)
+                        if not matched and disp then
+                            classifyCCByText(normCCString(disp), st)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Layer 2: HasFullControl() built-in client boolean (false on stun/fear/sleep/charm/poly/sap/freeze)
+    if type(HasFullControl) == "function" then
+        local okFC, fc = pcall(HasFullControl)
+        if okFC then
+            local b = addon.SafeBoolean(fc, nil)
+            if b == false then
+                st.fullControl = false
+                st.outOfControl = true
+            end
+        end
+    end
+
+    -- Layer 3: Player harmful auras via C_UnitAuras (when readable)
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HARMFUL")
+            if not ok or type(aura) ~= "table" then break end
+            local sid = addon.SafeNumber(aura.spellId or aura.spellID, nil)
+            local matched = classifyCCBySpellID(sid, st)
+            if not matched then
+                local nm = addon.SafeString(aura.name, nil)
+                if nm then classifyCCByText(normCCString(nm), st) end
+            end
+        end
+    end
+
+    _ccCache, _ccCacheTime = st, now
+    return st
+end
+
+function addon.IsPlayerOutOfControl()
+    return addon.GetPlayerControlState().outOfControl == true
+end
+
+function addon.IsPlayerStunned()
+    return addon.GetPlayerControlState().stunned == true
+end
+
+function addon.IsPlayerSleeping()
+    return addon.GetPlayerControlState().sleeping == true
+end
+
+function addon.IsPlayerFearedOrCharmed()
+    local st = addon.GetPlayerControlState()
+    return st.feared == true or st.charmed == true
+end
+
+function addon.IsPlayerRooted()
+    return addon.GetPlayerControlState().rooted == true
+end
+
+function addon.DebugControlState()
+    _ccCache = nil
+    local st = addon.GetPlayerControlState()
+    local P = function(...) print("|cff44ddff[CFA cc]|r", ...) end
+    P("===== DIAGNÓSTICO DE CONTROLE (CC) =====")
+    local okFC, rawFC = pcall(HasFullControl or function() return nil end)
+    P("HasFullControl:", okFC and (addon.IsSecretValue(rawFC) and "SECRET" or tostring(rawFC)) or "err",
+        "| C_LossOfControl.count:", tostring(st.locCount))
+    if C_LossOfControl and type(C_LossOfControl.GetActiveLossOfControlData) == "function" and st.locCount > 0 then
+        for i = 1, st.locCount do
+            local okD, d = pcall(C_LossOfControl.GetActiveLossOfControlData, i)
+            if okD and type(d) == "table" then
+                P("  LoC[" .. i .. "]: type=", tostring(addon.SafeString(d.locType, "SECRET")),
+                    "spellID=", tostring(addon.SafeNumber(d.spellID, nil)),
+                    "text=", tostring(addon.SafeString(d.displayText, "SECRET")))
+            end
+        end
+    end
+    P(string.format("Estado: outOfControl=%s stun=%s sleep=%s fear=%s charm=%s incap=%s root=%s specific=%s",
+        tostring(st.outOfControl), tostring(st.stunned), tostring(st.sleeping),
+        tostring(st.feared), tostring(st.charmed), tostring(st.incapacitated),
+        tostring(st.rooted), tostring(st.hasSpecificType)))
+    local okR, _, raceTok = pcall(UnitRace or function() return nil end, "player")
+    if okR and type(raceTok) == "string" then
+        local canon = (addon.RacialTokenAliases and addon.RacialTokenAliases[raceTok:lower()]) or raceTok
+        local rd = addon.RacialData and addon.RacialData[canon]
+        P("Raça:", tostring(canon), "| racialID:", tostring(rd and rd.spellID),
+            "| cond:", tostring(rd and rd.condition),
+            "| ativaAgora:", tostring(addon.ShouldUseRacial and addon:ShouldUseRacial(canon, nil)))
+    end
+    P("===== FIM DIAGNÓSTICO CC =====")
+end

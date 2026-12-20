@@ -95,9 +95,12 @@ local function itemIsOnCooldown(itemID)
         local ok, s, d, e = pcall(GetItemCooldown, itemID)
         if ok then start, duration, enable = s, d, e end
     end
+    start = addon.SafeNumber and addon.SafeNumber(start, nil) or (type(start) == "number" and start or nil)
+    duration = addon.SafeNumber and addon.SafeNumber(duration, nil) or (type(duration) == "number" and duration or nil)
+    enable = addon.SafeNumber and addon.SafeNumber(enable, 1) or enable
     if enable == 0 then return false end -- item não pode ser usado
-    local now = GetTime() or 0
-    if type(start) == "number" and type(duration) == "number" and duration > 0 then
+    local now = (addon.SafeNumber and addon.SafeNumber(GetTime(), 0)) or GetTime() or 0
+    if start and duration and duration > 0 then
         local remaining = start + duration - now
         if remaining > 0.5 then return true end
     end
@@ -256,10 +259,12 @@ function Equipment.GetSuggestions(module)
         if addon.NodeConditionPass(module, env, candidate.rule, true) then
             -- Não sugere item se estiver em cooldown (ex: trinket já usado)
             if not itemIsOnCooldown(candidate.itemID) then
+                local isCCRule = type(candidate.rule.filter) == "table"
+                    and (tonumber(candidate.rule.filter.cc) or 0) > 0
                 suggestions[#suggestions + 1] = {
                     kind = "item",
                     itemID = candidate.itemID,
-                    color = "Utility",
+                    color = isCCRule and "Defensive" or "Utility",
                 }
             end
         end
