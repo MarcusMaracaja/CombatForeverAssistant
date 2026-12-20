@@ -94,6 +94,33 @@ trackerFrame:SetScript("OnEvent", function(_, event, ...)
     end
 end)
 
+local LONE_WOLF_IDS = { 155228, 415370 }
+local LONE_WOLF_NAMES = { "lobo solitario", "lone wolf" }
+
+function Hunter.HasLoneWolf()
+    if addon.HasTalent and addon:HasTalent(LONE_WOLF_IDS, LONE_WOLF_NAMES) then
+        return true
+    end
+    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
+        for i = 1, 40 do
+            local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(aura) ~= "table" then break end
+            local sid = addon.SafeNumber(aura.spellId or aura.spellID, nil)
+            if sid == 155228 or sid == 164273 or sid == 415370 then
+                return true
+            end
+            local nm = addon.SafeString(aura.name, nil)
+            if nm and addon.NormalizeTalentName then
+                local norm = addon.NormalizeTalentName(nm)
+                if norm:find("lobo solitario", 1, true) or norm:find("lone wolf", 1, true) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 -- ---------------------------------------------------------------------------
 -- Env helpers
 -- ---------------------------------------------------------------------------
@@ -254,6 +281,7 @@ function Hunter:BuildEnv()
 
     env.petAlive = (type(UnitExists) == "function" and UnitExists("pet")
         and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("pet"))) and true or false
+    env.hasLoneWolf = Hunter.HasLoneWolf()
     env.inCombat = combatOf("player")
     env.isMoving = isPlayerMoving()
     env.isAoE = countEnemiesInCombat(env.hasActiveEnemy) >= 2
@@ -717,7 +745,7 @@ function Hunter:GetSuggestion()
                 return self.PendingSuggestion
             end
         end
-    else
+    elseif not env.hasLoneWolf then
         if not Hunter.PET_IS_DEAD then
             if self:TryFlash(883, "Utility", function() return true end, "Call Pet", env,
                     { noEnemy = true, noRange = true }) then
@@ -752,11 +780,11 @@ function Hunter:DebugRotation()
     local env = self:BuildEnv()
     print("|cff44ddff[CFA dbg]|r ===== RELATÓRIO DA ROTAÇÃO (Hunter) =====")
     print(string.format(
-        "|cff44ddff[CFA dbg]|r spec=%s | inimigo=%s | combate=%s | melee=%s | longe=%s | dist=%s | aoe=%s | pvp=%s | hp=%s | mana=%s | pet=%s | autoShot=%s",
+        "|cff44ddff[CFA dbg]|r spec=%s | inimigo=%s | combate=%s | melee=%s | longe=%s | dist=%s | aoe=%s | pvp=%s | hp=%s | mana=%s | pet=%s | loneWolf=%s | autoShot=%s",
         tostring(specKey), tostring(env.hasActiveEnemy), tostring(env.inCombat), tostring(env.isMelee),
         tostring(env.tooCloseForRanged), tostring(env.targetDistance), tostring(env.isAoE),
         tostring(env.isPvP), tostring(env.myHP), tostring(env.manaPct),
-        tostring(env.petAlive), tostring(addon.AutoShoot)))
+        tostring(env.petAlive), tostring(env.hasLoneWolf), tostring(addon.AutoShoot)))
     print(string.format("|cff44ddff[CFA dbg]|r aspectos: guepardo=%s matilha=%s falcão=%s besta=%s macaco=%s",
         tostring(Hunter.IsAspectOfCheetahActive()), tostring(Hunter.IsAspectOfPackActive()),
         tostring(Hunter.IsAspectOfHawkActive()), tostring(Hunter.IsAspectOfBeastActive()),

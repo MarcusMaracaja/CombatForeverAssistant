@@ -232,7 +232,7 @@ frame:SetScript("OnEvent", function(_, event, arg1, ...)
         and addon.Compat and addon.Compat.InvalidateSpellCaches then
         addon.Compat.InvalidateSpellCaches()
     end
-    if event == "SPELLS_CHANGED" then
+    if event == "SPELLS_CHANGED" or event == "TRAIT_CONFIG_UPDATED" or event == "PLAYER_TALENT_UPDATE" then
         addon:InvalidateSpecTalentCache()
     end
     if event == "ADDON_LOADED" and arg1 == addonName then
@@ -284,6 +284,8 @@ frame:RegisterEvent("PLAYER_REGEN_ENABLED")
 frame:RegisterEvent("PLAYER_DEAD")
 frame:RegisterEvent("START_AUTOREPEAT_SPELL")
 frame:RegisterEvent("STOP_AUTOREPEAT_SPELL")
+pcall(frame.RegisterEvent, frame, "TRAIT_CONFIG_UPDATED")
+pcall(frame.RegisterEvent, frame, "PLAYER_TALENT_UPDATE")
 
 local lastEquipmentErrorPrint = 0
 local function updateSuggestionDisplay(suggestion, module)
@@ -1031,12 +1033,175 @@ function addon:GetSpecConfig(module)
 end
 
 -- Invalida o cache de talentos de uma classe (ou de todas, se classTag for nil).
+local _activeTalentsCache = nil
+local _activeTalentsRetryAt = 0
+
 function addon:InvalidateSpecTalentCache(classTag)
     if classTag then
         _talentCache[specCacheKey(classTag)] = nil
     else
         wipe(_talentCache)
     end
+    _activeTalentsCache = nil
+    _activeTalentsRetryAt = 0
+end
+
+local ACCENT_FOLD = {
+    ["\195\128"] = "a", ["\195\129"] = "a", ["\195\130"] = "a", ["\195\131"] = "a",
+    ["\195\160"] = "a", ["\195\161"] = "a", ["\195\162"] = "a", ["\195\163"] = "a",
+    ["\195\136"] = "e", ["\195\137"] = "e", ["\195\138"] = "e",
+    ["\195\168"] = "e", ["\195\169"] = "e", ["\195\170"] = "e",
+    ["\195\141"] = "i", ["\195\173"] = "i",
+    ["\195\147"] = "o", ["\195\148"] = "o", ["\195\149"] = "o",
+    ["\195\179"] = "o", ["\195\180"] = "o", ["\195\181"] = "o",
+    ["\195\154"] = "u", ["\195\186"] = "u",
+    ["\195\135"] = "c", ["\195\167"] = "c",
+}
+
+function addon.NormalizeTalentName(str)
+    if type(str) ~= "string" then return "" end
+    if _G.issecretvalue and issecretvalue(str) then return "" end
+    local s = str:gsub("\195[\128-\191]", ACCENT_FOLD):lower()
+    s = s:gsub("%s*%b()%s*$", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return s
+end
+
+local function scanActiveTalents()
+    local ids, names = {}, {}
+    local scannedTraits = false
+
+    local function record(sid, rawName)
+        if type(sid) == "number" and not (_G.issecretvalue and issecretvalue(sid)) and sid > 0 then
+            ids[sid] = true
+            local resolved = (addon.Compat and addon.Compat.SpellInfoByID and addon.Compat.SpellInfoByID(sid))
+                or (addon.SpellName and addon.SpellName(sid))
+            if type(resolved) == "string" and resolved ~= "" then
+                local norm = addon.NormalizeTalentName(resolved)
+                if norm ~= "" then names[norm] = true end
+            end
+        end
+        if type(rawName) == "string" and not (_G.issecretvalue and issecretvalue(rawName)) and rawName ~= "" then
+            local norm = addon.NormalizeTalentName(rawName)
+            if norm ~= "" then names[norm] = true end
+        end
+    end
+
+    -- 1) Active C_Traits nodes (rank > 0): extracts both spellID and localized/override name
+    if C_ClassTalents and C_Traits and type(C_ClassTalents.GetActiveConfigID) == "function" then
+        local okCfg, cfg = pcall(C_ClassTalents.GetActiveConfigID)
+        if okCfg and cfg and not (_G.issecretvalue and issecretvalue(cfg)) then
+            local okInfo, info = pcall(C_Traits.GetConfigInfo, cfg)
+            if okInfo and type(info) == "table" and type(info.treeIDs) == "table" and #info.treeIDs > 0 then
+                scannedTraits = true
+                for _, treeID in ipairs(info.treeIDs) do
+                    local okN, nodes = pcall(C_Traits.GetTreeNodes, treeID)
+                    if not okN or type(nodes) ~= "table" then
+                        okN, nodes = pcall(C_Traits.GetTreeNodes, cfg, treeID)
+                    end
+                    if okN and type(nodes) == "table" then
+                        for _, nodeID in ipairs(nodes) do
+                            local okNI, ni = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
+                            if okNI and type(ni) == "table" then
+                                local rank = addon.SafeNumber(ni.currentRank)
+                                    or addon.SafeNumber(ni.ranksPurchased)
+                                    or addon.SafeNumber(ni.activeRank) or 0
+                                if rank > 0 then
+                                    local entryList
+                                    if type(ni.activeEntry) == "table" and addon.SafeNumber(ni.activeEntry.entryID, nil) then
+                                        entryList = { addon.SafeNumber(ni.activeEntry.entryID, nil) }
+                                    elseif type(ni.entryIDsWithCommittedRanks) == "table" and #ni.entryIDsWithCommittedRanks > 0 then
+                                        entryList = ni.entryIDsWithCommittedRanks
+                                    elseif type(ni.entryIDs) == "table" and #ni.entryIDs == 1 then
+                                        entryList = ni.entryIDs
+                                    end
+                                    if entryList and type(C_Traits.GetEntryInfo) == "function" then
+                                        for _, entryID in ipairs(entryList) do
+                                            local okE, ei = pcall(C_Traits.GetEntryInfo, cfg, entryID)
+                                            local defID = okE and type(ei) == "table" and addon.SafeNumber(ei.definitionID, nil)
+                                            if defID and type(C_Traits.GetDefinitionInfo) == "function" then
+                                                local okD, di = pcall(C_Traits.GetDefinitionInfo, defID)
+                                                if okD and type(di) == "table" then
+                                                    record(addon.SafeNumber(di.spellID, nil), addon.SafeString(di.overrideName, nil))
+                                                    local osid = addon.SafeNumber(di.overriddenSpellID, nil)
+                                                    if osid then record(osid, nil) end
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2) Player spellbook passives (catches talents granted as passive spells even with custom IDs)
+    if C_SpellBook and type(C_SpellBook.GetSpellBookItemInfo) == "function" then
+        local futureType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.FutureSpell
+        local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or "spell"
+        local ok1, first = pcall(C_SpellBook.GetSpellBookItemInfo, 1, bank)
+        if not ok1 or type(first) ~= "table" then bank = "spell" end
+        for i = 1, 250 do
+            local okS, sinfo = pcall(C_SpellBook.GetSpellBookItemInfo, i, bank)
+            if not okS or type(sinfo) ~= "table" then break end
+            if not sinfo.isOffSpec and (futureType == nil or sinfo.itemType ~= futureType) then
+                record(addon.SafeNumber(sinfo.spellID or sinfo.actionID, nil), addon.SafeString(sinfo.name, nil))
+            end
+        end
+    end
+
+    return { ids = ids, names = names }, scannedTraits
+end
+
+local function isSpellDirectlyKnown(id)
+    if type(id) ~= "number" then return false end
+    local checks = {
+        IsPlayerSpell,
+        C_SpellBook and C_SpellBook.IsSpellKnown,
+        IsSpellKnown,
+    }
+    for _, fn in ipairs(checks) do
+        if type(fn) == "function" then
+            local ok, v = pcall(fn, id)
+            if ok and not (_G.issecretvalue and issecretvalue(v)) and v == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Global cached talent check (works across all classes; matches by spellID or normalized name).
+function addon:HasTalent(spellIDs, nameKeys)
+    local now = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+    if _activeTalentsCache == nil or (_activeTalentsRetryAt > 0 and now >= _activeTalentsRetryAt) then
+        local data, complete = scanActiveTalents()
+        _activeTalentsCache = data
+        _activeTalentsRetryAt = complete and 0 or (now + 2.0)
+    end
+    local cache = _activeTalentsCache
+    if type(spellIDs) == "table" then
+        for _, id in ipairs(spellIDs) do
+            if cache and cache.ids[id] then return true end
+            if isSpellDirectlyKnown(id) then return true end
+        end
+    elseif type(spellIDs) == "number" then
+        if (cache and cache.ids[spellIDs]) or isSpellDirectlyKnown(spellIDs) then return true end
+    end
+    if cache and type(nameKeys) == "table" then
+        for _, key in ipairs(nameKeys) do
+            local norm = addon.NormalizeTalentName(key)
+            if norm ~= "" then
+                if cache.names[norm] then return true end
+                for knownName in pairs(cache.names) do
+                    if knownName:find(norm, 1, true) then return true end
+                end
+            end
+        end
+    end
+    return false
 end
 
 local function readTalentPointsOrdinal(config)
