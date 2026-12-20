@@ -13,6 +13,7 @@ Hunter.RotationSpecs.MM = {
         { id = "scatter_shot",   spellID = 19503,   name = "Scatter Shot",   color = "Interrupt", condition = "enemy_interruptible_not_cc" },
         { id = "rapid_fire",     spellID = 3045,    name = "Rapid Fire",     color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
         { id = "sniper_shot",    spellID = 1310786, name = "Sniper Shot",    color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
+        { id = "summon_hawk",    spellID = 1293241, name = "Summon Hawk",    color = "Damage",    condition = "has_enemy" },
         { id = "aimed_shot",     spellID = 19434,   name = "Aimed Shot",     color = "Damage",    condition = "not_aoe_not_too_close" },
         { id = "multi_shot",     spellID = 2643,    name = "Multi-Shot",     color = "AoE",       condition = "is_aoe" },
         { id = "volley",         spellID = 1510,    name = "Volley",         color = "AoE",       condition = "aoe_not_pvp_mana15" },

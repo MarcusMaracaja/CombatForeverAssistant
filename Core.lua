@@ -544,6 +544,7 @@ local FAMILIES = {
     { 17364 },                                                   -- Stormstrike
     { 16166 },                                                   -- Lightning Mastery
     { 425336 },                                                  -- Rage of the Farseer
+    { 1293241, 1293525, 1293526, 1293527 },                      -- Summon Hawk (Evocar Falcão, Forever R1-R4)
     { 1259718, 59752 },                                          -- Will to Survive / Every Man for Himself (Human)
 }
 local familyOf = {}
@@ -1260,6 +1261,104 @@ function addon:HasTalent(spellIDs, nameKeys)
     return false
 end
 
+-- Splits a unified single-tree C_Traits layout (WoW Forever puts all 3 classic
+-- talent panels side-by-side inside info.treeIDs[1]) into left / middle / right
+-- panels using node posX coordinates.
+local function splitSingleTreeByPosX(cfg, treeID, treeOrder)
+    local okN, nodes = pcall(C_Traits.GetTreeNodes, treeID)
+    if not okN or type(nodes) ~= "table" then
+        okN, nodes = pcall(C_Traits.GetTreeNodes, cfg, treeID)
+    end
+    if not okN or type(nodes) ~= "table" then return nil end
+
+    local parsed = {}
+    local rawXs = {}
+    local minX, maxX = nil, nil
+    for _, nodeID in ipairs(nodes) do
+        local okNI, ni = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
+        if okNI and type(ni) == "table" then
+            local rank = addon.SafeNumber(ni.currentRank)
+                or addon.SafeNumber(ni.ranksPurchased)
+                or addon.SafeNumber(ni.activeRank) or 0
+            local maxRanks = addon.SafeNumber(ni.maxRanks, 0) or 0
+            local posX = addon.SafeNumber(ni.posX, nil)
+            local visible = (ni.isVisible ~= false)
+            if posX ~= nil and visible and (maxRanks > 0 or rank > 0) then
+                parsed[#parsed + 1] = { posX = posX, rank = rank }
+                rawXs[#rawXs + 1] = posX
+                if minX == nil or posX < minX then minX = posX end
+                if maxX == nil or posX > maxX then maxX = posX end
+            end
+        end
+    end
+
+    if #parsed == 0 or not minX or not maxX or maxX <= minX then return nil end
+
+    local numTrees = #treeOrder
+    if numTrees ~= 3 then return nil end
+
+    table.sort(rawXs)
+    local span = maxX - minX
+    local eps = span * 0.015
+    local cols = { rawXs[1] }
+    for i = 2, #rawXs do
+        if (rawXs[i] - cols[#cols]) > eps then
+            cols[#cols + 1] = rawXs[i]
+        end
+    end
+
+    local cut1, cut2
+    if #cols >= 3 then
+        local gaps = {}
+        for i = 1, #cols - 1 do
+            gaps[#gaps + 1] = { idx = i, size = cols[i + 1] - cols[i] }
+        end
+        table.sort(gaps, function(a, b) return a.size > b.size end)
+        local g1, g2 = gaps[1].idx, gaps[2].idx
+        if g1 > g2 then g1, g2 = g2, g1 end
+        local c1 = (cols[g1] + cols[g1 + 1]) * 0.5
+        local c2 = (cols[g2] + cols[g2 + 1]) * 0.5
+        -- Sanity check: each of the 3 panels must hold at least 15% of visible talent nodes
+        local n1, n2, n3 = 0, 0, 0
+        for _, item in ipairs(parsed) do
+            if item.posX < c1 then n1 = n1 + 1
+            elseif item.posX < c2 then n2 = n2 + 1
+            else n3 = n3 + 1 end
+        end
+        local minPart = #parsed * 0.15
+        if n1 >= minPart and n2 >= minPart and n3 >= minPart then
+            cut1, cut2 = c1, c2
+        end
+    end
+    if not cut1 or not cut2 then
+        cut1 = minX + span / 3
+        cut2 = minX + (span * 2) / 3
+    end
+
+    local counts = {
+        [treeOrder[1]] = 0,
+        [treeOrder[2]] = 0,
+        [treeOrder[3]] = 0,
+    }
+    local pNodes = { 0, 0, 0 }
+    for _, item in ipairs(parsed) do
+        if item.posX < cut1 then
+            counts[treeOrder[1]] = counts[treeOrder[1]] + item.rank
+            pNodes[1] = pNodes[1] + 1
+        elseif item.posX < cut2 then
+            counts[treeOrder[2]] = counts[treeOrder[2]] + item.rank
+            pNodes[2] = pNodes[2] + 1
+        else
+            counts[treeOrder[3]] = counts[treeOrder[3]] + item.rank
+            pNodes[3] = pNodes[3] + 1
+        end
+    end
+    return counts, {
+        minX = minX, maxX = maxX, cols = #cols,
+        cut1 = cut1, cut2 = cut2, pNodes = pNodes,
+    }
+end
+
 local function readTalentPointsOrdinal(config)
     if not (C_ClassTalents and C_Traits) then return false end
     local okCfg, cfg = pcall(C_ClassTalents.GetActiveConfigID)
@@ -1269,13 +1368,22 @@ local function readTalentPointsOrdinal(config)
     local okInfo, info = pcall(C_Traits.GetConfigInfo, cfg)
     if not okInfo or type(info) ~= "table" or type(info.treeIDs) ~= "table" then return false end
 
+    -- WoW Forever packs all 3 Classic trees side-by-side inside a single treeID.
+    if #info.treeIDs == 1 and type(config.treeOrder) == "table" and #config.treeOrder == 3 then
+        local splitCounts = splitSingleTreeByPosX(cfg, info.treeIDs[1], config.treeOrder)
+        if splitCounts then return splitCounts end
+    end
+
     local counts = {}
     for idx, treeID in ipairs(info.treeIDs) do
         local specKey = config.treeOrder[idx]
         if specKey then
             local okN, nodes = pcall(C_Traits.GetTreeNodes, treeID)
+            if not okN or type(nodes) ~= "table" then
+                okN, nodes = pcall(C_Traits.GetTreeNodes, cfg, treeID)
+            end
             local total = 0
-            if type(nodes) == "table" then
+            if okN and type(nodes) == "table" then
                 for _, nodeID in ipairs(nodes) do
                     local okNI, ni = pcall(C_Traits.GetNodeInfo, cfg, nodeID)
                     if okNI and type(ni) == "table" then
@@ -1289,6 +1397,44 @@ local function readTalentPointsOrdinal(config)
         end
     end
     return counts
+end
+
+function addon:DebugTalentTrees()
+    local P = function(...) print("|cff44ddff[CFA trees]|r", ...) end
+    local mod = self.activeModule
+    local config = mod and self:GetSpecConfig(mod)
+    if not (C_ClassTalents and C_Traits) then
+        P("C_ClassTalents/C_Traits indisponível.")
+        return
+    end
+    local okCfg, cfg = pcall(C_ClassTalents.GetActiveConfigID)
+    if not okCfg or not cfg then
+        P("cfg=", tostring(cfg), "indisponível.")
+        return
+    end
+    local okInfo, info = pcall(C_Traits.GetConfigInfo, cfg)
+    if not okInfo or type(info) ~= "table" or type(info.treeIDs) ~= "table" then
+        P("cfg=", tostring(cfg), "treeIDs indisponível.")
+        return
+    end
+    P("cfg=", tostring(cfg), "numTrees=", #info.treeIDs, "treeIDs=", table.concat(info.treeIDs, ","))
+    if config and #info.treeIDs == 1 and #config.treeOrder == 3 then
+        local counts, meta = splitSingleTreeByPosX(cfg, info.treeIDs[1], config.treeOrder)
+        if counts and meta then
+            P(string.format("posX=[%.0f..%.0f] cols=%d cuts=(%.0f, %.0f) nodes=(%d/%d/%d)",
+                meta.minX, meta.maxX, meta.cols, meta.cut1, meta.cut2,
+                meta.pNodes[1], meta.pNodes[2], meta.pNodes[3]))
+            P(string.format("Pontos: %s=%d | %s=%d | %s=%d",
+                config.treeOrder[1], counts[config.treeOrder[1]] or 0,
+                config.treeOrder[2], counts[config.treeOrder[2]] or 0,
+                config.treeOrder[3], counts[config.treeOrder[3]] or 0))
+        end
+    end
+    if mod then
+        self:InvalidateSpecTalentCache()
+        local spec, src = self:DetectSpec(mod)
+        P("DetectSpec ->", tostring(spec), "(" .. tostring(src) .. ")")
+    end
 end
 
 function addon:DetectSpec(module)
@@ -2547,6 +2693,8 @@ SlashCmdList["COMBATFOREVERASSISTANT"] = function(msg)
         else
             print("|cff44ddff[CFA]|r Módulo Warrior indisponível.")
         end
+    elseif msg == "trees" then
+        addon:DebugTalentTrees()
     elseif msg == "cc" then
         if addon.DebugControlState then
             addon.DebugControlState()

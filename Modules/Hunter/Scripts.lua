@@ -293,7 +293,7 @@ end
 -- ---------------------------------------------------------------------------
 addon:RegisterSpecDetection(Hunter, {
     charDbKey       = "hunterSpec",
-    treeOrder       = { "SV", "MM", "BM" },
+    treeOrder       = { "BM", "MM", "SV" },
     validSpecs      = { "SV", "MM", "BM" },
     signatures      = {
         { spellID = 19574,   spec = "BM", source = "Bestial Wrath" },

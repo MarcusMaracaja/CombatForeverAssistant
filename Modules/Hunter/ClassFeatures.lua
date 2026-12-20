@@ -103,7 +103,7 @@ function Hunter.RegisterCast(castName, castID)
         Hunter.ConcussiveBelief.expires = GetTime() + 4
         return
     end
-    if base and strip(2974) == base then
+    if (base and strip(2974) == base) or castID == 2974 or castID == 14267 or castID == 14268 or castID == 1310180 then
         Hunter.WingClipBelief.applied = true
         Hunter.WingClipBelief.slot = markBeliefSlot
         Hunter.WingClipBelief.expires = GetTime() + 10
@@ -242,6 +242,8 @@ local function aspectActive(family, id)
     return false
 end
 
+local WING_CLIP_DEBUFF_IDS = { 2974, 14267, 14268, 1310180, 19229 }
+
 function Hunter.IsWingClipActive(unit)
     unit = unit or "target"
     if unit == "target" then
@@ -250,9 +252,14 @@ function Hunter.IsWingClipActive(unit)
             return true
         end
         b.applied = false
-        return addon.HasDebuff(unit, 2974) or addon.HasDebuff(unit, "Wing Clip")
     end
-    return addon.HasDebuff(unit, 2974) or addon.HasDebuff(unit, "Wing Clip")
+    for _, id in ipairs(WING_CLIP_DEBUFF_IDS) do
+        if addon.HasDebuff(unit, id) then return true end
+    end
+    local locName = addon.SpellName and addon.SpellName(2974)
+    if locName and addon.HasDebuff(unit, locName) then return true end
+    if addon.HasDebuff(unit, "Wing Clip") then return true end
+    return false
 end
 
 function Hunter.IsClipped(unit)
@@ -425,6 +432,10 @@ P["no_serpent_pve"] = {
         return not Hunter.IsSerpentStingActive("target")
     end,
     label = LBL("PvE, sem Serpent Sting", "PvE, no Serpent Sting"),
+}
+P["has_enemy"] = {
+    fn = function(env) return hasActiveEnemy(env) end,
+    label = LBL("Alvo inimigo (melee ou ranged)", "Enemy target (melee or ranged)"),
 }
 P["pvp_melee_filler"] = {
     fn = function(env)

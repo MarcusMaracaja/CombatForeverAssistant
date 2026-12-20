@@ -110,12 +110,12 @@ end)
 
 -- ---------------------------------------------------------------------------
 -- Global spec detection registration
--- Forever C_Traits treeIDs order for Druid is { "FER", "BAL", "REST" }
--- (verified in-game: Combate Feral = index 1).
+-- Forever visual tree order left-to-right: { "BAL", "FER", "REST" }
+-- (Balance = left, Feral Combat = middle, Restoration = right).
 -- ---------------------------------------------------------------------------
 addon:RegisterSpecDetection(Druid, {
     charDbKey       = "druidSpec",
-    treeOrder       = { "FER", "BAL", "REST" },
+    treeOrder       = { "BAL", "FER", "REST" },
     validSpecs      = { "FER", "BAL", "REST" },
     signatures      = {
         { spellID = 24858, spec = "BAL",  source = "Moonkin Form" },

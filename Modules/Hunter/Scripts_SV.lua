@@ -28,15 +28,16 @@ Hunter.HunterMeleeNodes = {
     { id = "explosive_trap",  spellID = 13813,   name = "Explosive Trap",  color = "AoE",       condition = "trap_aoe_close",            opts = { noEnemy = true, noRange = true },     passthrough = true },
     { id = "immolation_trap", spellID = 13795,   name = "Immolation Trap", color = "Damage",    condition = "trap_st_or_no_explosive",   opts = { noEnemy = true, noRange = true },     passthrough = true },
     { id = "strider_kick",    spellID = 1317257, name = "Chute de Moa",    color = "Damage",    condition = "melee_only",                opts = { noRange = true } },
-    { id = "wing_clip",       spellID = 2974,    name = "Wing Clip",       color = "Interrupt", condition = "pvp_melee_filler",          opts = { noRange = true } },
+    { id = "wing_clip",       spellID = 2974,    name = "Wing Clip",       color = "Interrupt", condition = "pvp_not_clipped_melee",     opts = { noRange = true } },
 }
 
 Hunter.RotationSpecs.SV = {
     title = "Survival",
     nodes = addon:ConcatCommonNodes(Hunter.HunterMeleeNodes, {
-        { id = "scatter_shot",  spellID = 19503, name = "Scatter Shot",  color = "Interrupt", condition = "enemy_interruptible_not_cc" },
-        { id = "rapid_fire",    spellID = 3045,  name = "Rapid Fire",    color = "Damage",    condition = "enemy_in_combat_not_too_close", opts = { noEnemy = true, noRange = true }, passthrough = true },
-        { id = "aimed_shot",    spellID = 19434, name = "Aimed Shot",    color = "Damage",    condition = "ranged_standing",               opts = { notIfActive = true } },
+        { id = "scatter_shot",  spellID = 19503,   name = "Scatter Shot",  color = "Interrupt", condition = "enemy_interruptible_not_cc" },
+        { id = "rapid_fire",    spellID = 3045,    name = "Rapid Fire",    color = "Damage",    condition = "enemy_in_combat_not_too_close", opts = { noEnemy = true, noRange = true }, passthrough = true },
+        { id = "summon_hawk",   spellID = 1293241, name = "Summon Hawk",   color = "Damage",    condition = "has_enemy" },
+        { id = "aimed_shot",    spellID = 19434,   name = "Aimed Shot",    color = "Damage",    condition = "ranged_standing",               opts = { notIfActive = true } },
         { id = "multi_shot",    spellID = 2643,  name = "Multi-Shot",    color = "AoE",       condition = "not_too_close_ranged" },
         { id = "arcane_shot",   spellID = 3044,  name = "Arcane Shot",   color = "Damage",    condition = "not_too_close_ranged" },
         { id = "serpent_sting", spellID = 1978,  name = "Serpent Sting", color = "Damage",    condition = "no_serpent_any" },
