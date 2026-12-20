@@ -21,19 +21,62 @@ Shaman.CommonNodes = {
     },
 }
 
-local function buildCasterNodes(includeMastery)
+local function buildCasterNodes()
     local nodes = {}
-    if includeMastery then
-        nodes[#nodes + 1] = {
-            id = "lightning_mastery",
-            spellID = 16166,
-            name = "Lightning Mastery",
-            color = "Damage",
-            condition = "shaman_lightning_mastery",
-            opts = { noEnemy = true, noRangeCheck = true },
-            passthrough = true,
-        }
-    end
+    -- Cross-tree hybrid talents (Elemental Mastery, Nature's Swiftness, Mana Tide,
+    -- Rage of the Farseer, Shamanistic Rage, Stormstrike): skipped automatically if unlearned.
+    nodes[#nodes + 1] = {
+        id = "lightning_mastery",
+        spellID = 16166,
+        name = "Lightning Mastery",
+        color = "Damage",
+        condition = "shaman_lightning_mastery",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
+    nodes[#nodes + 1] = {
+        id = "natures_swiftness_ele",
+        spellID = 16188,
+        name = "Nature's Swiftness",
+        color = "Utility",
+        condition = "shaman_natures_swiftness",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
+    nodes[#nodes + 1] = {
+        id = "mana_tide_totem",
+        spellID = 16190,
+        name = "Mana Tide Totem",
+        color = "Utility",
+        condition = "shaman_mana_tide",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
+    nodes[#nodes + 1] = {
+        id = "rage_of_farseer_ele",
+        spellID = 425336,
+        name = "Rage of the Farseer",
+        color = "Damage",
+        condition = "shaman_rage_of_farseer",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
+    nodes[#nodes + 1] = {
+        id = "shamanistic_rage_ele",
+        spellID = 30823,
+        name = "Shamanistic Rage",
+        color = "Utility",
+        condition = "shaman_shamanistic_rage",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
+    nodes[#nodes + 1] = {
+        id = "stormstrike_ele",
+        spellID = 17364,
+        name = "Stormstrike",
+        color = "Damage",
+        condition = "shaman_stormstrike",
+    }
     nodes[#nodes + 1] = {
         id = "magma_totem",
         spellID = 8190,
@@ -91,10 +134,10 @@ end
 
 Shaman.RotationSpecs.ELE = {
     title = "Elemental",
-    nodes = addon:ConcatCommonNodes(Shaman.CommonNodes, buildCasterNodes(true)),
+    nodes = addon:ConcatCommonNodes(Shaman.CommonNodes, buildCasterNodes()),
 }
 
 Shaman.RotationSpecs.REST = {
     title = "Restoration (DPS fallback)",
-    nodes = addon:ConcatCommonNodes(Shaman.CommonNodes, buildCasterNodes(false)),
+    nodes = addon:ConcatCommonNodes(Shaman.CommonNodes, buildCasterNodes()),
 }

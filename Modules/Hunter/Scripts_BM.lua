@@ -14,6 +14,7 @@ Hunter.RotationSpecs.BM = {
         { id = "scatter_shot",  spellID = 19503, name = "Scatter Shot",  color = "Interrupt", condition = "enemy_interruptible_not_cc" },
         { id = "bestial_wrath", spellID = 19574,   name = "Bestial Wrath", color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
         { id = "rapid_fire",    spellID = 3045,    name = "Rapid Fire",    color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
+        { id = "sniper_shot",   spellID = 1310786, name = "Sniper Shot",   color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
         { id = "summon_hawk",   spellID = 1293241, name = "Summon Hawk",   color = "Damage",    condition = "has_enemy" },
         { id = "viper_sting",   spellID = 3034,    name = "Viper Sting",   color = "Utility",   condition = "viper_pvp_mana" },
         { id = "scorpid_sting", spellID = 3043,  name = "Scorpid Sting", color = "Utility",   condition = "scorpid_pvp_melee" },

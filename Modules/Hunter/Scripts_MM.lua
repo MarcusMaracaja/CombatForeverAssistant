@@ -10,6 +10,7 @@ Hunter.RotationSpecs = Hunter.RotationSpecs or {}
 Hunter.RotationSpecs.MM = {
     title = "Marksmanship",
     nodes = addon:ConcatCommonNodes(Hunter.HunterMeleeNodes, {
+        { id = "intimidation",   spellID = 19577,   name = "Intimidation",   color = "Interrupt", condition = "pet_interruptible" },
         { id = "scatter_shot",   spellID = 19503,   name = "Scatter Shot",   color = "Interrupt", condition = "enemy_interruptible_not_cc" },
         { id = "rapid_fire",     spellID = 3045,    name = "Rapid Fire",     color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },
         { id = "sniper_shot",    spellID = 1310786, name = "Sniper Shot",    color = "Damage",    condition = "enemy_in_combat_not_too_close", passthrough = true },

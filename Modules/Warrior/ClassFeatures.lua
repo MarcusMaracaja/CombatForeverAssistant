@@ -365,9 +365,26 @@ P["war_victory_rush"] = {
 P["war_execute"] = {
     label = LBL("Executar (alvo <= 20% vida)", "Execute (target <= 20% health)"),
     fn = function(env)
-        return env.hasActiveEnemy and env.stance ~= "DEFENSIVE"
-            and env.targetHealth ~= nil and env.targetHealth <= 20
-            and (addon.HasRage(15, Warrior.ResolveID(5308) or 5308))
+        if not (env.hasActiveEnemy and env.stance ~= "DEFENSIVE") then return false end
+        local execID = Warrior.ResolveID(5308) or 5308
+        if not addon.HasRage(15, execID) then return false end
+        if env.targetHealth ~= nil then
+            return env.targetHealth <= 20
+        end
+        -- On WoW Forever, UnitHealth("target") is secret; rely on client C++ IsSpellUsable
+        -- which only returns true for Execute when target is in <= 20% execute range.
+        if C_Spell and type(C_Spell.IsSpellUsable) == "function" then
+            local ok, usable = pcall(C_Spell.IsSpellUsable, execID)
+            if ok and addon.SafeBoolean and addon.SafeBoolean(usable, false) == true then
+                return true
+            end
+        elseif type(IsUsableSpell) == "function" then
+            local ok, usable = pcall(IsUsableSpell, execID)
+            if ok and addon.SafeBoolean and addon.SafeBoolean(usable, false) == true then
+                return true
+            end
+        end
+        return false
     end,
 }
 
@@ -467,9 +484,10 @@ P["war_heroic_strike_dump"] = {
         local hsID = Warrior.ResolveID(78) or 78
         -- At low levels before Mortal Strike / Bloodthirst / Shield Slam / Devastate,
         -- Heroic Strike is the main rage spender (15 rage); otherwise dump excess rage (>= 45).
-        local hasCoreSpender = (env.spec == "ARMS" and Warrior.ResolveID(12294) ~= nil)
-            or (env.spec == "FURY" and Warrior.ResolveID(23881) ~= nil)
-            or (env.spec == "PROT" and (Warrior.ResolveID(23922) ~= nil or Warrior.ResolveID(20243) ~= nil))
+        local hasCoreSpender = (Warrior.ResolveID(12294) ~= nil)
+            or (Warrior.ResolveID(23881) ~= nil)
+            or (Warrior.ResolveID(23922) ~= nil)
+            or (Warrior.ResolveID(20243) ~= nil)
         local minRage = hasCoreSpender and 45 or 15
         return (addon.HasRage(minRage, hsID))
     end,

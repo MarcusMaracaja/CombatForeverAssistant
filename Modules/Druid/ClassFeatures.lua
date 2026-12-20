@@ -50,6 +50,10 @@ if addon.Compat and type(addon.Compat.RegisterSpellFamilies) == "function" then
         { 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299, 26981 }, -- Rejuvenation
         { 5185, 5186, 5187, 5188, 5189, 6778, 8903, 9758, 9888, 9889, 25297, 26978, 26979 }, -- Healing Touch
         { 22842, 22895, 22896 },                                     -- Frenzied Regeneration
+        { 16864 },                                                   -- Omen of Clarity
+        { 17116 },                                                   -- Nature's Swiftness
+        { 18562 },                                                   -- Swiftmend
+        { 29166 },                                                   -- Innervate
     })
 end
 
@@ -228,6 +232,12 @@ function Druid.RegisterCast(spellID)
     elseif id == 22812 then
         Druid.buffBeliefs.barkskin = { expires = now + 12 }
         return
+    elseif id == 16864 then
+        Druid.buffBeliefs.omen_of_clarity = { expires = now + 600 }
+        return
+    elseif id == 17116 then
+        Druid.buffBeliefs.natures_swiftness = { expires = now + 15 }
+        return
     end
 
     for baseID, info in pairs(DOT_INFO) do
@@ -300,11 +310,19 @@ P["innervate_low_mana"] = {
     label = LBL("Mana baixa (<= 20%)", "Low mana (<= 20%)"),
     fn = function(env) return env.hasMana and (env.manaPct or 100) <= 20 end,
 }
+P["druid_natures_swiftness_dps"] = {
+    label = LBL("Rapidez da Natureza em combate (caster)", "Nature's Swiftness in combat (caster)"),
+    fn = function(env)
+        return env.inCombat and env.hasActiveEnemy
+            and (env.form == "HUMANOID" or env.form == "MOONKIN")
+            and not env.naturesSwiftnessActive
+    end,
+}
 
 -- Balance predicates
 P["needs_moonkin_form"] = {
     label = LBL("Sem Forma de Luniscante", "Moonkin Form missing"),
-    fn = function(env) return env.hasActiveEnemy and env.form ~= "MOONKIN" end,
+    fn = function(env) return env.hasActiveEnemy and env.form == "HUMANOID" end,
 }
 P["bal_enemy"] = {
     label = LBL("Equilíbrio com alvo inimigo", "Balance with enemy target"),
@@ -459,6 +477,13 @@ P["cat_builder"] = {
 }
 
 -- Restoration predicates
+P["heal_natures_swiftness"] = {
+    label = LBL("Rapidez da Natureza (cura urgente <= 45%)", "Nature's Swiftness (urgent heal <= 45%)"),
+    fn = function(env)
+        return env.inCombat and env.healHealth ~= nil and env.healHealth <= 45
+            and not env.naturesSwiftnessActive
+    end,
+}
 P["heal_swiftmend"] = {
     label = LBL("Cura urgente (<= 45%) com HoT ativo", "Urgent heal (<= 45%) with HoT active"),
     fn = function(env) return env.healHealth ~= nil and env.healHealth <= 45 and env.hasHoT end,

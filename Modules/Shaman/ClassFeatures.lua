@@ -45,6 +45,8 @@ local SHAMAN_FAMILIES = {
     { 370, 8012 },                                                                             -- Purge
     { 17364 },                                                                                 -- Stormstrike
     { 16166 },                                                                                 -- Lightning Mastery / Elemental Mastery
+    { 16188 },                                                                                 -- Nature's Swiftness (Resto 21-pt hybrid)
+    { 16190 },                                                                                 -- Mana Tide Totem (Resto)
     { 425336 },                                                                                -- Rage of the Farseer
     { 30823 },                                                                                 -- Shamanistic Rage (if present)
 }
@@ -327,6 +329,7 @@ function Shaman.RecordCast(spellID)
         { 8232,   "windfury",           300 },
         { 8017,   "rockbiter",          300 },
         { 16166,  "lightning_mastery",  15  },
+        { 16188,  "natures_swiftness",  15  },
         { 425336, "rage_of_farseer",    25  },
         { 30823,  "shamanistic_rage",   15  },
     }
@@ -368,6 +371,22 @@ P["shaman_lightning_mastery"] = {
     fn = function(env)
         return env.inCombat and env.hasActiveEnemy
             and not Shaman.IsBuffActive(16166, "lightning_mastery")
+    end,
+}
+
+P["shaman_natures_swiftness"] = {
+    label = LBL("Rapidez da Natureza em combate", "Nature's Swiftness in combat"),
+    fn = function(env)
+        return env.inCombat and env.hasActiveEnemy
+            and not Shaman.IsBuffActive(16188, "natures_swiftness")
+    end,
+}
+
+P["shaman_mana_tide"] = {
+    label = LBL("Totem de Maré de Mana (mana <= 55% em combate)", "Mana Tide Totem (mana <= 55% in combat)"),
+    fn = function(env)
+        local lowMana = addon.HasResourcePctAtMost(addon.PowerType.MANA, 55, "player")
+        return env.inCombat and env.hasActiveEnemy and lowMana
     end,
 }
 

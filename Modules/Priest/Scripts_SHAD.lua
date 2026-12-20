@@ -43,6 +43,15 @@ Priest.RotationSpecs.SHAD = {
         },
     }, addon:ConcatCommonNodes(Priest.CommonNodes, {
         {
+            id = "power_infusion_shad",
+            spellID = 10060,
+            name = "Power Infusion",
+            color = "Damage",
+            condition = "priest_power_infusion",
+            opts = { noEnemy = true, noRangeCheck = true },
+            passthrough = true,
+        },
+        {
             id = "inner_focus",
             spellID = 14751,
             name = "Inner Focus",
@@ -100,6 +109,14 @@ Priest.RotationSpecs.SHAD = {
             name = "Shadow Word: Death",
             color = "Damage",
             condition = "priest_sw_death",
+        },
+        {
+            id = "holy_nova_shad",
+            spellID = 15237,
+            name = "Holy Nova",
+            color = "AoE",
+            condition = "priest_holy_nova_aoe",
+            opts = { noEnemy = true, noRangeCheck = true },
         },
         {
             id = "mind_flay",

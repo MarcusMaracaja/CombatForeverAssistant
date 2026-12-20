@@ -429,6 +429,7 @@ P["priest_holy_nova_aoe"] = {
     label = LBL("Nova Sagrada (Área 2+ em alcance curto)", "Holy Nova (AoE 2+ close range)"),
     fn = function(env)
         return env.hasActiveEnemy and env.isAoE and env.isMelee
+            and not env.shadowformActive
             and (addon.HasManaPct(25))
     end,
 }

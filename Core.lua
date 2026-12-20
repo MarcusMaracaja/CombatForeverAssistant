@@ -544,6 +544,8 @@ local FAMILIES = {
     { 17364 },                                                   -- Stormstrike
     { 16166 },                                                   -- Lightning Mastery
     { 425336 },                                                  -- Rage of the Farseer
+    { 19577 },                                                   -- Intimidation (Hunter BM)
+    { 1310786 },                                                 -- Sniper Shot (Hunter MM Forever)
     { 1293241, 1293525, 1293526, 1293527 },                      -- Summon Hawk (Evocar Falcão, Forever R1-R4)
     { 1259718, 59752 },                                          -- Will to Survive / Every Man for Himself (Human)
 }

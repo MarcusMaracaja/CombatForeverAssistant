@@ -11,19 +11,20 @@ local _, addon = ...
 local Priest = addon.modules.PRIEST
 Priest.RotationSpecs = Priest.RotationSpecs or {}
 
-local function buildHolyCasterNodes(isDiscipline)
+local function buildHolyCasterNodes()
     local nodes = {}
-    if isDiscipline then
-        nodes[#nodes + 1] = {
-            id = "power_infusion",
-            spellID = 10060,
-            name = "Power Infusion",
-            color = "Damage",
-            condition = "priest_power_infusion",
-            opts = { noEnemy = true, noRangeCheck = true },
-            passthrough = true,
-        }
-    end
+    -- Cross-tree talent support: Power Infusion / Penance (Disc), Vampiric Embrace /
+    -- Vampiric Touch (Shadow), Inner Focus (Disc), Holy Nova (Holy). Unlearned talents
+    -- are skipped automatically in O(1) by SpellKnown.
+    nodes[#nodes + 1] = {
+        id = "power_infusion",
+        spellID = 10060,
+        name = "Power Infusion",
+        color = "Damage",
+        condition = "priest_power_infusion",
+        opts = { noEnemy = true, noRangeCheck = true },
+        passthrough = true,
+    }
     nodes[#nodes + 1] = {
         id = "inner_focus_holy",
         spellID = 14751,
@@ -39,6 +40,14 @@ local function buildHolyCasterNodes(isDiscipline)
         name = "Shadowfiend",
         color = "Utility",
         condition = "priest_shadowfiend",
+    }
+    nodes[#nodes + 1] = {
+        id = "vampiric_embrace_holy",
+        spellID = 15286,
+        name = "Vampiric Embrace",
+        color = "Utility",
+        condition = "priest_vampiric_embrace",
+        opts = { noEnemy = true, noRangeCheck = true },
     }
     nodes[#nodes + 1] = {
         id = "holy_fire",
@@ -61,15 +70,20 @@ local function buildHolyCasterNodes(isDiscipline)
         color = "Damage",
         condition = "priest_devouring_plague_missing",
     }
-    if isDiscipline then
-        nodes[#nodes + 1] = {
-            id = "penance",
-            spellID = 47540,
-            name = "Penance",
-            color = "Damage",
-            condition = "priest_penance",
-        }
-    end
+    nodes[#nodes + 1] = {
+        id = "vampiric_touch_holy",
+        spellID = 34914,
+        name = "Vampiric Touch",
+        color = "Damage",
+        condition = "priest_vampiric_touch_missing",
+    }
+    nodes[#nodes + 1] = {
+        id = "penance",
+        spellID = 47540,
+        name = "Penance",
+        color = "Damage",
+        condition = "priest_penance",
+    }
     nodes[#nodes + 1] = {
         id = "holy_nova",
         spellID = 15237,
@@ -104,10 +118,10 @@ end
 
 Priest.RotationSpecs.DISC = {
     title = "Discipline (Smite DPS)",
-    nodes = addon:ConcatCommonNodes(Priest.CommonNodes, buildHolyCasterNodes(true)),
+    nodes = addon:ConcatCommonNodes(Priest.CommonNodes, buildHolyCasterNodes()),
 }
 
 Priest.RotationSpecs.HOLY = {
     title = "Holy (DPS fallback)",
-    nodes = addon:ConcatCommonNodes(Priest.CommonNodes, buildHolyCasterNodes(false)),
+    nodes = addon:ConcatCommonNodes(Priest.CommonNodes, buildHolyCasterNodes()),
 }

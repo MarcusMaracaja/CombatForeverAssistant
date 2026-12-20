@@ -21,6 +21,7 @@ local BUFF_RESTORE_SPELLS = {
     [1126] = true, [5232] = true, [6756] = true, [5234] = true, [8907] = true, [9884] = true, [9885] = true, [26990] = true, -- Mark of the Wild
     [21849] = true, [21850] = true, [26991] = true, -- Gift of the Wild
     [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true, [26992] = true, -- Thorns
+    [16864] = true, -- Omen of Clarity (cross-tree Balance 11-pt self-buff used by Feral/Balance hybrids)
 }
 
 local function rememberFeralPreference(formKey)
@@ -378,6 +379,7 @@ function Druid:BuildEnv(specKey)
         -- Player combat buffs
         tigerFuryActive = isCat and Druid.IsPlayerBuffActive(5217, "tiger_fury", "TigersFury") or false,
         barkskinActive = Druid.IsPlayerBuffActive(22812, "barkskin", "Barkskin"),
+        naturesSwiftnessActive = Druid.IsPlayerBuffActive(17116, "natures_swiftness"),
     }
     return env
 end
@@ -484,7 +486,13 @@ local function trySuggestSelfSpell(spellID)
 end
 
 local function needsAnyExtraBuff()
-    -- Never recommend self-buffs while targeting a friendly NPC or another ally:
+    -- Omen of Clarity (16864, Balance 11-pt talent) is self-only: safe even when targeting an NPC!
+    if addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(16864) == true
+        and not Druid.IsPlayerBuffActive(16864, "omen_of_clarity") then
+        local s = trySuggestSelfSpell(16864)
+        if s then return s end
+    end
+    -- Never recommend targetable self-buffs while targeting a friendly NPC or another ally:
     -- pressing the spell would cast it on the NPC instead of on the player and loop.
     if addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther() then
         return nil
@@ -639,7 +647,16 @@ function Druid:GetSuggestion()
 
     local specKey = self:DetectSpec()
     local env = self:BuildEnv(specKey)
-    addon:RunDeclaredRotation(self, specKey, env)
+    -- Cross-tree / cross-form hybrid support: if a Balance/Resto hybrid shifts into
+    -- Bear or Cat form, run the Feral rotation; if a Feral/Resto hybrid shifts into
+    -- Moonkin form, run the Balance rotation.
+    local runSpec = specKey
+    if (env.form == "BEAR" or env.form == "CAT") and specKey ~= "FER" then
+        runSpec = "FER"
+    elseif env.form == "MOONKIN" and specKey ~= "BAL" then
+        runSpec = "BAL"
+    end
+    addon:RunDeclaredRotation(self, runSpec, env)
 
     local extra = nextExtraSuggestion(env)
     local rotation = self.PendingSuggestion
