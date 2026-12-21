@@ -1008,7 +1008,7 @@ function buildAboutTab(host)
     local y = -8
     local accent = (addon.Theme and addon.Theme.GetRaceInfo and addon.Theme.GetRaceInfo().accent) or ORANGE
 
-    local version = "0.5.0-beta"
+    local version = "0.6.0-beta"
     local getMetadata = GetAddOnMetadata
     if C_AddOns and type(C_AddOns.GetAddOnMetadata) == "function" then
         getMetadata = C_AddOns.GetAddOnMetadata

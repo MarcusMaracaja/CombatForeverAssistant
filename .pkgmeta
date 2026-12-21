@@ -1,6 +1,7 @@
 package-as: CombatForeverAssistant
 
 ignore:
+  - .github
   - .gitignore
   - .pkgmeta
   - CFA_button.jpg
