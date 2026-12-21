@@ -1468,7 +1468,7 @@ function Consumables.GetSuggestions()
 
     local suggestions = {}
     local addedItemIDs = {}
-    local function addSuggestion(itemID, color, reasonTag)
+    local function addSuggestion(itemID, color, reasonTag, alphaRule)
         if addedItemIDs[itemID] then return end
         addedItemIDs[itemID] = true
         suggestions[#suggestions + 1] = {
@@ -1477,19 +1477,26 @@ function Consumables.GetSuggestions()
             color = color or "Utility",
             highlightBags = true,
             source = reasonTag,
+            alphaRule = alphaRule,
         }
     end
 
+    local canUseCurves = addon.SupportsVitalCurves and addon.SupportsVitalCurves() or false
+
     -- 1) Food (HP) and Drink/Water (Mana) — out of combat, standing still, not mounted.
     --    Both can glow simultaneously!
-    --    When HP/Mana are Blizzard secret values (nil) even out of combat, fall back to:
-    --      (a) post-combat reminder window (PLAYER_REGEN_ENABLED, 20s), and
-    --      (b) open bag out of combat while standing still.
+    --    When HP/Mana are Blizzard secret values (nil) on WoW Forever:
+    --      * Prefer official 12.0 C_CurveUtil alpha sink (exact % threshold in C++ engine!)
+    --      * Legacy fallback if curves unavailable: 20s post-combat + open bag.
     if not env.inCombat and not env.moving and not env.mounted then
         local tNow = now()
-        local foodNeeded
+        local foodThreshold = cfg.foodThreshold or 50
+        local foodNeeded, foodRule = false, nil
         if env.hpPct ~= nil then
-            foodNeeded = env.hpPct < (cfg.foodThreshold or 50)
+            foodNeeded = env.hpPct < foodThreshold
+        elseif canUseCurves then
+            foodNeeded = true
+            foodRule = { kind = "health", unit = "player", mode = "below", threshold = foodThreshold }
         else
             foodNeeded = (tNow < state.postCombatFoodUntil) or env.bagOpen
         end
@@ -1503,12 +1510,16 @@ function Consumables.GetSuggestions()
                     end
                 end
             end
-            if bestFood then addSuggestion(bestFood.itemID, "Defensive", "food") end
+            if bestFood then addSuggestion(bestFood.itemID, "Defensive", "food", foodRule) end
         end
 
-        local drinkNeeded
+        local drinkThreshold = cfg.drinkThreshold or 50
+        local drinkNeeded, drinkRule = false, nil
         if env.manaPct ~= nil then
-            drinkNeeded = env.manaPct < (cfg.drinkThreshold or 50)
+            drinkNeeded = env.manaPct < drinkThreshold
+        elseif canUseCurves then
+            drinkNeeded = true
+            drinkRule = { kind = "mana", unit = "player", mode = "below", threshold = drinkThreshold }
         else
             drinkNeeded = (tNow < state.postCombatDrinkUntil) or env.bagOpen
         end
@@ -1522,7 +1533,7 @@ function Consumables.GetSuggestions()
                     end
                 end
             end
-            if bestDrink then addSuggestion(bestDrink.itemID, "Utility", "drink") end
+            if bestDrink then addSuggestion(bestDrink.itemID, "Utility", "drink", drinkRule) end
         end
     end
 
@@ -1532,9 +1543,19 @@ function Consumables.GetSuggestions()
         return suggestions
     end
 
-    -- 2) Combat Potions (Healing Potion / Healthstone & Mana Potion) — in combat, auto-picks best usable
+    -- 2) Combat Potions (Healing Potion / Healthstone & Mana Potion) — in combat, auto-picks best usable.
+    --    Uses official C_CurveUtil alpha sink when HP/Mana are secret values so potions glow
+    --    at the exact configured % threshold during combat!
     if env.inCombat and not env.mounted then
-        if cfg.healPotEnabled and env.hpPct ~= nil and env.hpPct < (cfg.healPotThreshold or 40) then
+        local healPotThreshold = cfg.healPotThreshold or 40
+        local healPotNeeded, healPotRule = false, nil
+        if env.hpPct ~= nil then
+            healPotNeeded = env.hpPct < healPotThreshold
+        elseif canUseCurves then
+            healPotNeeded = true
+            healPotRule = { kind = "health", unit = "player", mode = "below", threshold = healPotThreshold }
+        end
+        if cfg.healPotEnabled and healPotNeeded then
             local bestHealPot
             for _, entry in pairs(owned) do
                 if entry.meta and entry.meta.isHealPot and itemIsEligibleToShow(entry, env.bagOpen) then
@@ -1543,11 +1564,18 @@ function Consumables.GetSuggestions()
                     end
                 end
             end
-            if bestHealPot then addSuggestion(bestHealPot.itemID, "Defensive", "heal_pot") end
+            if bestHealPot then addSuggestion(bestHealPot.itemID, "Defensive", "heal_pot", healPotRule) end
         end
 
-        if cfg.manaPotEnabled and env.hasMana
-            and env.manaPct ~= nil and env.manaPct < (cfg.manaPotThreshold or 35) then
+        local manaPotThreshold = cfg.manaPotThreshold or 35
+        local manaPotNeeded, manaPotRule = false, nil
+        if env.manaPct ~= nil then
+            manaPotNeeded = env.manaPct < manaPotThreshold
+        elseif canUseCurves then
+            manaPotNeeded = true
+            manaPotRule = { kind = "mana", unit = "player", mode = "below", threshold = manaPotThreshold }
+        end
+        if cfg.manaPotEnabled and env.hasMana and manaPotNeeded then
             local bestManaPot
             for _, entry in pairs(owned) do
                 if entry.meta and entry.meta.isManaPot and itemIsEligibleToShow(entry, env.bagOpen) then
@@ -1556,7 +1584,7 @@ function Consumables.GetSuggestions()
                     end
                 end
             end
-            if bestManaPot then addSuggestion(bestManaPot.itemID, "Utility", "mana_pot") end
+            if bestManaPot then addSuggestion(bestManaPot.itemID, "Utility", "mana_pot", manaPotRule) end
         end
     end
 
@@ -2045,7 +2073,11 @@ local function buildConsumablesTab(host)
     end
 
     local hpSecret, mpSecret = areVitalsSecret()
-    local vitalsSecret = hpSecret and (not Consumables.PlayerHasMana() or mpSecret)
+    local canUseCurves = addon.SupportsVitalCurves and addon.SupportsVitalCurves() or false
+    -- Official 12.0 C_CurveUtil lets us restore exact % sliders for Food, Water & Combat Potions!
+    local hideHpSlider = hpSecret and not canUseCurves
+    local hideMpSlider = mpSecret and not canUseCurves
+    local vitalsUnavailable = hideHpSlider and (not Consumables.PlayerHasMana() or hideMpSlider)
 
     local function makeThresholdRow(yPos, labelText, checked, threshold, onToggle, onThreshold, hideSlider)
         local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
@@ -2074,14 +2106,14 @@ local function buildConsumablesTab(host)
         cfg.foodEnabled, cfg.foodThreshold,
         function(v) cfg.foodEnabled = v end,
         function(v) cfg.foodThreshold = v end,
-        hpSecret)
+        hideHpSlider)
 
     if Consumables.PlayerHasMana() then
         y = makeThresholdRow(y, loc("cons_drink_enable", "Recomendar Água (Mana)"),
             cfg.drinkEnabled, cfg.drinkThreshold,
             function(v) cfg.drinkEnabled = v end,
             function(v) cfg.drinkThreshold = v end,
-            mpSecret)
+            hideMpSlider)
     end
 
     local fdHint = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -2089,18 +2121,18 @@ local function buildConsumablesTab(host)
     fdHint:SetPoint("RIGHT", parent, "RIGHT", -16, 0)
     fdHint:SetJustifyH("LEFT")
     fdHint:SetWordWrap(true)
-    fdHint:SetText(vitalsSecret
+    fdHint:SetText(vitalsUnavailable
         and loc("cons_food_drink_hint_secret",
             "Acende a melhor comida/água após o combate (20s) e ao abrir a bolsa parado. Para imediatamente ao comer, beber ou se mover.")
         or loc("cons_food_drink_hint",
             "Bolsa aberta: destaca o melhor item usável na bolsa (e na barra se estiver nela). Bolsa fechada: destaca na barra."))
     y = y - 38
 
-    -- Section 2: Combat Potions (Healing / Healthstone & Mana) — hidden when HP/Mana are secret values
-    if not vitalsSecret then
+    -- Section 2: Combat Potions (Healing / Healthstone & Mana) — active via direct HP/Mana OR C_CurveUtil!
+    if not vitalsUnavailable then
         y = makeHeader(y, loc("cons_section_combat_pots", "Poções de Combate (em combate — escolhe a melhor)"))
 
-        if not hpSecret then
+        if not hideHpSlider then
             y = makeThresholdRow(y, loc("cons_heal_pot_enable", "Recomendar Poção de Vida"),
                 cfg.healPotEnabled, cfg.healPotThreshold,
                 function(v) cfg.healPotEnabled = v end,
@@ -2108,7 +2140,7 @@ local function buildConsumablesTab(host)
                 false)
         end
 
-        if Consumables.PlayerHasMana() and not mpSecret then
+        if Consumables.PlayerHasMana() and not hideMpSlider then
             y = makeThresholdRow(y, loc("cons_mana_pot_enable", "Recomendar Poção de Mana"),
                 cfg.manaPotEnabled, cfg.manaPotThreshold,
                 function(v) cfg.manaPotEnabled = v end,

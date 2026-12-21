@@ -463,6 +463,7 @@ function Priest:GetSuggestion()
         rotation = self.PendingSuggestion
     end
 
+    local result = nil
     -- In Healer mode, active healing / ally portrait highlight ALWAYS takes priority over Extra buffs
     if env.healerActive and (rotation or unitHighlight) then
         local primary = rotation or unitHighlight
@@ -474,14 +475,44 @@ function Priest:GetSuggestion()
             primary.additional = primary.additional or {}
             table.insert(primary.additional, extra)
         end
-        return primary
+        result = primary
+    elseif extra then
+        if rotation then extra.additional = { rotation } end
+        result = extra
+    else
+        result = rotation
     end
 
-    if extra then
-        if rotation then extra.additional = { rotation } end
-        return extra
+    -- Official C_CurveUtil parallel self-defensives when player HP is secret in combat
+    if env.inCombat and env.myHealth == nil and addon.SupportsVitalCurves and addon.SupportsVitalCurves() then
+        local function addCurveDef(spellID, threshold)
+            local knownID = Priest.ResolveID(spellID)
+            local name = knownID and Priest.SpellName(knownID)
+            if not knownID or not name or (addon.IsPressSuppressed and addon:IsPressSuppressed(name)) then return end
+            if addon.CheckCastable({
+                SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
+                Unit = "player", NoRangeCheck = true,
+            }) then
+                local item = {
+                    spellID = knownID,
+                    color = "Defensive",
+                    alphaRule = { kind = "health", unit = "player", mode = "below", threshold = threshold },
+                }
+                if not result then
+                    result = item
+                else
+                    result.additional = result.additional or {}
+                    table.insert(result.additional, item)
+                end
+            end
+        end
+        addCurveDef(19236, 40) -- Desperate Prayer <= 40%
+        if not env.pwShieldActive and not env.weakenedSoul then
+            addCurveDef(17, 60) -- Power Word: Shield <= 60%
+        end
     end
-    return rotation
+
+    return result
 end
 
 -- ---------------------------------------------------------------------------

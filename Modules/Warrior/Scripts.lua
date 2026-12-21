@@ -351,11 +351,47 @@ function Warrior:GetSuggestion()
         rotation = self.PendingSuggestion
     end
 
+    local result = nil
     if extra then
-        if rotation then extra.additional = { rotation } end
-        return extra
+        result = extra
+        if rotation then
+            result.additional = result.additional or {}
+            table.insert(result.additional, rotation)
+        end
+    else
+        result = rotation
     end
-    return rotation
+
+    -- Official C_CurveUtil parallel defensives when player HP is secret in combat
+    if env.inCombat and env.myHealth == nil and addon.SupportsVitalCurves and addon.SupportsVitalCurves() then
+        local function addCurveDef(spellID, threshold)
+            local knownID = Warrior.ResolveID(spellID)
+            local name = knownID and Warrior.SpellName(knownID)
+            if not knownID or not name or (addon.IsPressSuppressed and addon:IsPressSuppressed(name)) then return end
+            if addon.CheckCastable({
+                SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
+                Unit = "player", NoRangeCheck = true,
+            }) then
+                local item = {
+                    spellID = knownID,
+                    color = "Defensive",
+                    alphaRule = { kind = "health", unit = "player", mode = "below", threshold = threshold },
+                }
+                if not result then
+                    result = item
+                else
+                    result.additional = result.additional or {}
+                    table.insert(result.additional, item)
+                end
+            end
+        end
+        if env.stance == "DEFENSIVE" and env.hasShield then
+            addCurveDef(871, 25) -- Shield Wall <= 25%
+        end
+        addCurveDef(12975, 30) -- Last Stand <= 30%
+    end
+
+    return result
 end
 
 -- ---------------------------------------------------------------------------

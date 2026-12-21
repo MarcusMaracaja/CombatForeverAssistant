@@ -566,7 +566,7 @@ local function allySupportSuggestion(env)
         end
     end
 
-    -- 3) Save injured ally (when HP is readable)
+    -- 3) Save injured ally (when HP is readable, OR via official C_CurveUtil in combat!)
     local allyHP = healthPct("target")
     if allyHP ~= nil and allyHP < 90 then
         local hasHoT = (addon.HasBuff and (addon.HasBuff("target", 774) or addon.HasBuff("target", 8936))) or false
@@ -592,6 +592,16 @@ local function allySupportSuggestion(env)
         if not hasHoT then
             local rj = trySuggestAllySpell(774, "target", "Defensive", 40) -- Rejuvenation
             if rj then return rj end
+        end
+    elseif allyHP == nil and env.inCombat and addon.SupportsVitalCurves and addon.SupportsVitalCurves()
+        and env.form ~= "CAT" and env.form ~= "BEAR" then
+        local hasHoT = (addon.HasBuff and (addon.HasBuff("target", 774) or addon.HasBuff("target", 8936))) or false
+        if not hasHoT then
+            local rj = trySuggestAllySpell(774, "target", "Defensive", 40)
+            if rj then
+                rj.alphaRule = { kind = "health", unit = "target", mode = "below", threshold = 75 }
+                return rj
+            end
         end
     end
 
@@ -821,6 +831,139 @@ local function nextExtraSuggestion(env)
     return smartFormAndExtraSuggestion(env)
 end
 
+local function isSpellInFamily(spellID, baseID)
+    if not spellID then return false end
+    if spellID == baseID then return true end
+    local fam = addon.Compat and addon.Compat.FamilyOf
+    return fam ~= nil and fam[spellID] ~= nil and fam[spellID] == fam[baseID]
+end
+
+local function appendFlatSuggestion(primary, item)
+    if not item then return primary end
+    if not primary then return item end
+    primary.additional = primary.additional or {}
+    local sub = item.additional
+    if sub then item.additional = nil end
+    primary.additional[#primary.additional + 1] = item
+    if type(sub) == "table" then
+        for _, s in ipairs(sub) do
+            primary.additional[#primary.additional + 1] = s
+        end
+    end
+    return primary
+end
+
+-- Determines target HP execute cutoffs for Ferocious Bite vs Rip / Rake:
+--   * Normal / trivial / minus mobs (especially in a group) melt fast -> switch from
+--     bleeds to Ferocious Bite early (40-45% for Rip, 35-40% for 3-4 CP early Bite).
+--   * Elites, bosses and PvP players live longer -> let bleeds tick until <= 25% (20% early Bite).
+local function druidTargetExecuteCutoffs(env)
+    local cls = nil
+    if type(UnitClassification) == "function" then
+        local ok, c = pcall(UnitClassification, "target")
+        if ok then cls = addon.SafeString(c, nil) end
+    end
+    local isTough = (cls == "worldboss" or cls == "elite" or cls == "rareelite") or (env.isPvP == true)
+    if isTough then
+        return 25, 20
+    end
+    local inGroup = addon.Healer and addon.Healer.IsInGroup and addon.Healer.IsInGroup() or false
+    if inGroup then
+        return 45, 40
+    end
+    return 40, 35
+end
+
+local function tryBuildCatAbility(spellID, color)
+    local knownID = addon.Compat and addon.Compat.HighestKnownSpellID
+        and addon.Compat.HighestKnownSpellID(spellID)
+    if not knownID then return nil end
+    local name = addon.SpellName and addon.SpellName(knownID)
+    if not name or addon:IsPressSuppressed(name) then return nil end
+    if addon.CheckCastable({
+            SpellID = knownID, SpellName = name, EnemyTargetNeeded = true,
+            Unit = "target", NoRangeCheck = true,
+        }) then
+        return { spellID = knownID, color = color or "Damage" }
+    end
+    return nil
+end
+
+-- Applies official Blizzard 12.0 target-HP curves so Cat Form smoothly switches from
+-- bleeds (Rip / Rake) to Ferocious Bite (or direct Claw) when the target is near death!
+local function applyCatExecuteCurves(rotation, env)
+    if not rotation or env.form ~= "CAT" or not env.hasActiveEnemy or env.inMeleeRange ~= true then
+        return rotation
+    end
+    if env.targetHP ~= nil or not (addon.SupportsVitalCurves and addon.SupportsVitalCurves()) then
+        return rotation
+    end
+    local cp = env.combo or 0
+    local ripCutoff, earlyBiteCutoff = druidTargetExecuteCutoffs(env)
+
+    -- 1) At 5 CP when Rip was chosen: Rip glows while target HP > ripCutoff;
+    --    Ferocious Bite automatically takes over when target HP <= ripCutoff!
+    if isSpellInFamily(rotation.spellID, 1079) then
+        local bite = tryBuildCatAbility(22568, "Damage")
+        if bite then
+            rotation.alphaRule = { kind = "health", unit = "target", mode = "above", threshold = ripCutoff }
+            bite.alphaRule = { kind = "health", unit = "target", mode = "below", threshold = ripCutoff }
+            appendFlatSuggestion(rotation, bite)
+        end
+        return rotation
+    end
+
+    -- 2) At 3-4 CP when Rake or a builder (Claw/Shred/Mangle) was chosen:
+    --    switch straight to Ferocious Bite when target HP <= earlyBiteCutoff!
+    if cp >= 3 and (isSpellInFamily(rotation.spellID, 1822)
+        or isSpellInFamily(rotation.spellID, 1082)
+        or isSpellInFamily(rotation.spellID, 5221)
+        or isSpellInFamily(rotation.spellID, 33876)) then
+        local bite = tryBuildCatAbility(22568, "Damage")
+        if bite then
+            rotation.alphaRule = { kind = "health", unit = "target", mode = "above", threshold = earlyBiteCutoff }
+            bite.alphaRule = { kind = "health", unit = "target", mode = "below", threshold = earlyBiteCutoff }
+            appendFlatSuggestion(rotation, bite)
+        end
+        return rotation
+    end
+
+    -- 3) At 0-2 CP when Rake (bleed) was chosen on a nearly-dead target (<= 20% HP):
+    --    skip the 9s bleed and finish with Ferocious Bite (at 2 CP) or instant Claw (0-1 CP)!
+    if cp < 3 and isSpellInFamily(rotation.spellID, 1822) then
+        local finisher = (cp >= 2 and tryBuildCatAbility(22568, "Damage"))
+            or tryBuildCatAbility(1082, "Damage")
+        if finisher then
+            rotation.alphaRule = { kind = "health", unit = "target", mode = "above", threshold = 20 }
+            finisher.alphaRule = { kind = "health", unit = "target", mode = "below", threshold = 20 }
+            appendFlatSuggestion(rotation, finisher)
+        end
+    end
+    return rotation
+end
+
+-- Parallel curve-driven player-HP defensives (Frenzied Regeneration <= 50%, Barkskin <= 40%)
+local function collectDruidCurveDefensives(env)
+    if not env.inCombat or env.myHP ~= nil then return nil end
+    if not (addon.SupportsVitalCurves and addon.SupportsVitalCurves()) then return nil end
+    local list = {}
+    if env.form == "BEAR" then
+        local fr = trySuggestSelfSpell(22842, "Defensive") -- Frenzied Regeneration
+        if fr then
+            fr.alphaRule = { kind = "health", unit = "player", mode = "below", threshold = 50 }
+            list[#list + 1] = fr
+        end
+    end
+    if not env.barkskinActive then
+        local bs = trySuggestSelfSpell(22812, "Defensive") -- Barkskin
+        if bs then
+            bs.alphaRule = { kind = "health", unit = "player", mode = "below", threshold = 40 }
+            list[#list + 1] = bs
+        end
+    end
+    return #list > 0 and list or nil
+end
+
 function Druid:GetSuggestion()
     if addon.db and addon.db.druidEnabled == false then return nil end
     local _, playerClass = UnitClass("player")
@@ -846,21 +989,28 @@ function Druid:GetSuggestion()
     addon:RunDeclaredRotation(self, runSpec, env)
 
     local extra = nextExtraSuggestion(env)
-    local rotation = self.PendingSuggestion
+    local rotation = applyCatExecuteCurves(self.PendingSuggestion, env)
+    local curveDefs = collectDruidCurveDefensives(env)
+
+    local result = nil
     if extra then
         if rotation and env.emergencyHealing then
-            rotation.additional = { extra }
-            return rotation
+            result = appendFlatSuggestion(rotation, extra)
+        else
+            result = appendFlatSuggestion(extra, rotation)
         end
-        if rotation then extra.additional = { rotation } end
-        return extra
+    elseif rotation then
+        result = rotation
+    elseif addon.SuggestRacial and addon:SuggestRacial(self, env) then
+        result = self.PendingSuggestion
     end
-    if rotation then return rotation end
 
-    if addon.SuggestRacial and addon:SuggestRacial(self, env) then
-        return self.PendingSuggestion
+    if curveDefs then
+        for _, def in ipairs(curveDefs) do
+            result = appendFlatSuggestion(result, def)
+        end
     end
-    return nil
+    return result
 end
 
 -- ---------------------------------------------------------------------------

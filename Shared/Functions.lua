@@ -1546,3 +1546,142 @@ function addon.DebugControlState()
     end
     P("===== FIM DIAGNÓSTICO CC =====")
 end
+
+-- ---------------------------------------------------------------------------
+-- Official Blizzard 12.0 Curve Alpha Sink (C_CurveUtil + UnitHealthPercent /
+-- UnitPowerPercent). Evaluates HP/Mana thresholds inside the C++ client engine
+-- and feeds the resulting alpha directly to frame:SetAlpha(...) — never reads
+-- or branches on secret values in Lua.
+--
+-- rule = {
+--   kind      = "health" | "mana",
+--   unit      = "player" | "target" | ...,
+--   mode      = "below"  | "above",   -- "below": <= threshold%; "above": > threshold%
+--   threshold = number (1..99),
+-- }
+-- ---------------------------------------------------------------------------
+local _vitalCurveCache = {}
+
+function addon.SupportsVitalCurves()
+    return C_CurveUtil ~= nil
+        and type(C_CurveUtil.CreateColorCurve) == "function"
+        and type(CreateColor) == "function"
+        and Enum ~= nil and Enum.LuaCurveType ~= nil
+        and type(UnitHealthPercent) == "function"
+end
+
+local function getVitalCurve(kind, mode, threshold)
+    local pct = math.max(1, math.min(99, math.floor((tonumber(threshold) or 50) + 0.5)))
+    local key = tostring(kind) .. ":" .. tostring(mode) .. ":" .. tostring(pct)
+    if _vitalCurveCache[key] ~= nil then
+        return _vitalCurveCache[key] or nil
+    end
+    if not addon.SupportsVitalCurves() then
+        _vitalCurveCache[key] = false
+        return nil
+    end
+    local ok, curve = pcall(function()
+        local c = C_CurveUtil.CreateColorCurve()
+        c:SetType(Enum.LuaCurveType.Step)
+        local bound = pct / 100 + 1e-9
+        if mode == "above" then
+            c:AddPoint(0, CreateColor(1, 1, 1, 0))
+            c:AddPoint(bound, CreateColor(1, 1, 1, 1))
+            c:AddPoint(1, CreateColor(1, 1, 1, 1))
+        else
+            -- "below": for health keep exact 0% (dead) hidden at alpha 0; for mana allow 0% mana.
+            if kind == "health" then
+                c:AddPoint(0, CreateColor(1, 1, 1, 0))
+                c:AddPoint(1e-12, CreateColor(1, 1, 1, 1))
+            else
+                c:AddPoint(0, CreateColor(1, 1, 1, 1))
+            end
+            c:AddPoint(bound, CreateColor(1, 1, 1, 0))
+            c:AddPoint(1, CreateColor(1, 1, 1, 0))
+        end
+        return c
+    end)
+    if ok and curve then
+        _vitalCurveCache[key] = curve
+        return curve
+    end
+    _vitalCurveCache[key] = false
+    return nil
+end
+
+function addon.ApplyCurveAlpha(frame, rule)
+    if not frame or type(frame.SetAlpha) ~= "function" then return end
+    if type(rule) ~= "table" then
+        frame:SetAlpha(1)
+        return
+    end
+    local unit = rule.unit or "player"
+    local kind = rule.kind or "health"
+    local mode = rule.mode or "below"
+    local threshold = tonumber(rule.threshold) or 50
+
+    if not UnitExists(unit) then
+        frame:SetAlpha(0)
+        return
+    end
+    if type(UnitIsDeadOrGhost) == "function" then
+        local okD, dead = pcall(UnitIsDeadOrGhost, unit)
+        if okD and addon.SafeBoolean(dead, false) == true then
+            frame:SetAlpha(0)
+            return
+        end
+    end
+
+    if kind == "mana" then
+        if type(UnitPowerMax) == "function" then
+            local okM, maxM = pcall(UnitPowerMax, unit, 0)
+            local mNum = okM and addon.SafeNumber(maxM, nil) or nil
+            if mNum ~= nil and mNum <= 0 then
+                frame:SetAlpha(0)
+                return
+            end
+            -- Direct numeric path when readable
+            if mNum ~= nil and mNum > 0 and type(UnitPower) == "function" then
+                local okC, curM = pcall(UnitPower, unit, 0)
+                local cNum = okC and addon.SafeNumber(curM, nil) or nil
+                if cNum ~= nil then
+                    local p = (cNum / mNum) * 100
+                    local pass = (mode == "above") and (p > threshold) or (p <= threshold)
+                    frame:SetAlpha(pass and 1 or 0)
+                    return
+                end
+            end
+        end
+    else
+        if type(UnitHealthMax) == "function" and type(UnitHealth) == "function" then
+            local okM, maxH = pcall(UnitHealthMax, unit)
+            local okC, curH = pcall(UnitHealth, unit)
+            local mNum = okM and addon.SafeNumber(maxH, nil) or nil
+            local cNum = okC and addon.SafeNumber(curH, nil) or nil
+            if mNum ~= nil and mNum > 0 and cNum ~= nil then
+                local p = (cNum / mNum) * 100
+                local pass = (mode == "above") and (p > threshold) or (cNum > 0 and p <= threshold)
+                frame:SetAlpha(pass and 1 or 0)
+                return
+            end
+        end
+    end
+
+    -- Official 12.0 curve path (evaluates secret vitals inside the client engine)
+    local curve = getVitalCurve(kind, mode, threshold)
+    if curve then
+        local okQ, col
+        if kind == "mana" and type(UnitPowerPercent) == "function" then
+            okQ, col = pcall(UnitPowerPercent, unit, 0, false, curve)
+        elseif kind == "health" and type(UnitHealthPercent) == "function" then
+            okQ, col = pcall(UnitHealthPercent, unit, false, curve)
+        end
+        if okQ and col ~= nil then
+            local okSet = pcall(function() frame:SetAlpha(col.a) end)
+            if okSet then return end
+        end
+    end
+
+    -- Fallback if curve API is unavailable
+    frame:SetAlpha(rule.fallbackAlpha or (mode == "above" and 1 or 0))
+end

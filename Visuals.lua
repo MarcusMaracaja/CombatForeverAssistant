@@ -740,12 +740,33 @@ local function recolorOverlay(overlay, rgb)
     end
 end
 
+local activeAlphaBindings = {}
+
+local function refreshActiveCurveAlphas()
+    if #activeAlphaBindings == 0 or not addon.ApplyCurveAlpha then return end
+    for i = 1, #activeAlphaBindings do
+        local b = activeAlphaBindings[i]
+        if b and b.frame and b.rule then
+            addon.ApplyCurveAlpha(b.frame, b.rule)
+        end
+    end
+end
+
+local curveEventFrame = CreateFrame("Frame", "CFA_VisualsCurveEvents", UIParent)
+pcall(curveEventFrame.RegisterUnitEvent, curveEventFrame, "UNIT_HEALTH", "player", "target")
+pcall(curveEventFrame.RegisterUnitEvent, curveEventFrame, "UNIT_POWER_UPDATE", "player")
+curveEventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+curveEventFrame:SetScript("OnEvent", refreshActiveCurveAlphas)
+
 function Visuals.Clear()
     for _, overlay in pairs(highlighted) do
-        if overlay.pulse then overlay.pulse:Stop() end
+        local inner = overlay._cfaInner or overlay
+        if inner.pulse then inner.pulse:Stop() end
+        overlay:SetAlpha(1)
         overlay:Hide()
     end
     wipe(highlighted)
+    wipe(activeAlphaBindings)
     shownSignature = nil
 end
 
@@ -758,34 +779,49 @@ local function acquireButtonOverlay(btn, mode, rgb, width)
     local entry = pool[mode]
     local wantW = (mode == "flame" or mode == "lightning") and 0 or width
     if entry and entry.width == wantW and entry.frame then
-        recolorOverlay(entry.frame, rgb)
-        entry.frame:Show()
-        if entry.frame.pulse then entry.frame.pulse:Play() end
-        return entry.frame
+        local outer = entry.frame
+        local inner = outer._cfaInner or outer
+        recolorOverlay(inner, rgb)
+        outer:SetAlpha(1)
+        outer:Show()
+        inner:Show()
+        if inner.pulse then inner.pulse:Play() end
+        return outer
     end
     -- Width changed or first time on this button/mode: hide previous if any and create once
     if entry and entry.frame then
-        if entry.frame.pulse then entry.frame.pulse:Stop() end
+        local prevInner = entry.frame._cfaInner or entry.frame
+        if prevInner.pulse then prevInner.pulse:Stop() end
         entry.frame:Hide()
     end
-    local overlay
+    local outer = CreateFrame("Frame", nil, btn)
+    outer:SetAllPoints(btn)
+    outer:EnableMouse(false)
+    pcall(function()
+        outer:SetFrameStrata(btn:GetFrameStrata())
+        outer:SetFrameLevel(btn:GetFrameLevel() + 10)
+    end)
+    local inner
     if mode == "border" then
-        overlay = makeBorderOverlay(btn, rgb, width)
+        inner = makeBorderOverlay(btn, rgb, width)
     elseif mode == "flame" then
-        overlay = makeTextureOverlay(btn, "Highlight_Flame.tga", rgb)
+        inner = makeTextureOverlay(btn, "Highlight_Flame.tga", rgb)
     elseif mode == "lightning" then
-        overlay = makeTextureOverlay(btn, "Highlight_Lightning.tga", rgb)
+        inner = makeTextureOverlay(btn, "Highlight_Lightning.tga", rgb)
     elseif mode == "zoom" then
-        overlay = makeZoomOverlay(btn, rgb, width)
+        inner = makeZoomOverlay(btn, rgb, width)
     else
         local btnW = btn:GetWidth()
-        overlay = Visuals.DashRing(btn, btnW * 0.68, math.max(3, math.min(24, width * 0.5 + 3)), rgb, 14)
+        inner = Visuals.DashRing(btn, btnW * 0.68, math.max(3, math.min(24, width * 0.5 + 3)), rgb, 14)
     end
-    pool[mode] = { frame = overlay, width = wantW }
-    return overlay
+    -- Parent animated inner overlay under alpha-sink outer so C_CurveUtil SetAlpha multiplies cleanly
+    inner:SetParent(outer)
+    outer._cfaInner = inner
+    pool[mode] = { frame = outer, width = wantW }
+    return outer
 end
 
-local function showButtons(buttons, reason)
+local function showButtons(buttons, reason, alphaRule)
     if not buttons or #buttons == 0 then return end
     local rgb
     if addon.db.useSingleColor then
@@ -797,21 +833,28 @@ local function showButtons(buttons, reason)
     local width = math.max(0, math.min(60, tonumber(addon.db.borderWidth) or 12))
     for _, btn in ipairs(buttons) do
         if not highlighted[btn] then
-            highlighted[btn] = acquireButtonOverlay(btn, mode, rgb, width)
+            local outer = acquireButtonOverlay(btn, mode, rgb, width)
+            highlighted[btn] = outer
+            if type(alphaRule) == "table" and addon.ApplyCurveAlpha then
+                addon.ApplyCurveAlpha(outer, alphaRule)
+                activeAlphaBindings[#activeAlphaBindings + 1] = { frame = outer, rule = alphaRule }
+            else
+                outer:SetAlpha(1)
+            end
         end
     end
 end
 
-local function showSpell(spellID, reason)
+local function showSpell(spellID, reason, alphaRule)
     if not spellID then return end
-    showButtons(Visuals.FindButtons(spellID), reason)
+    showButtons(Visuals.FindButtons(spellID), reason, alphaRule)
 end
 
-local function showItem(itemID, reason, highlightBags)
+local function showItem(itemID, reason, highlightBags, alphaRule)
     if not itemID then return end
-    showButtons(Visuals.FindItemButtons(itemID), reason)
+    showButtons(Visuals.FindItemButtons(itemID), reason, alphaRule)
     if highlightBags then
-        showButtons(Visuals.FindBagItemButtons(itemID), reason)
+        showButtons(Visuals.FindBagItemButtons(itemID), reason, alphaRule)
     end
 end
 
@@ -920,28 +963,42 @@ function Visuals.ShowMany(suggestions)
                 for _, ue in ipairs(uEntries) do ptrs[#ptrs + 1] = tostring(ue.portrait or ue.frame) end
                 extraSig = tostring(suggestion.unit) .. ":" .. tostring(suggestion.urgent and "1" or "0") .. ":" .. table.concat(ptrs, ",")
             end
+            local ruleSig = ""
+            if type(suggestion.alphaRule) == "table" then
+                local r = suggestion.alphaRule
+                ruleSig = table.concat({
+                    tostring(r.kind or ""),
+                    tostring(r.unit or ""),
+                    tostring(r.mode or ""),
+                    tostring(r.threshold or ""),
+                }, ",")
+            end
             signature[#signature + 1] = table.concat({
                 tostring(suggestion.kind or "spell"),
                 tostring(suggestion.spellID or ""),
                 tostring(suggestion.itemID or ""),
                 tostring(suggestion.color or suggestion.reason or "Utility"),
                 tostring(suggestion.highlightBags and "bag" or "bar"),
+                ruleSig,
                 extraSig,
             }, ":")
         end
     end
     local key = table.concat(signature, "|")
-    if key == shownSignature then return end
+    if key == shownSignature then
+        refreshActiveCurveAlphas()
+        return
+    end
     Visuals.Clear()
     shownSignature = key
     for _, suggestion in ipairs(suggestions) do
         if type(suggestion) == "table" then
             if suggestion.kind == "item" then
-                showItem(suggestion.itemID, suggestion.color or suggestion.reason, suggestion.highlightBags)
+                showItem(suggestion.itemID, suggestion.color or suggestion.reason, suggestion.highlightBags, suggestion.alphaRule)
             elseif suggestion.kind == "unitframe" then
                 showUnitFrame(suggestion.unit, suggestion.color or suggestion.reason, suggestion.urgent)
             else
-                showSpell(suggestion.spellID, suggestion.color or suggestion.reason)
+                showSpell(suggestion.spellID, suggestion.color or suggestion.reason, suggestion.alphaRule)
             end
         end
     end
