@@ -21,8 +21,7 @@ if addon.Compat and type(addon.Compat.RegisterSpellFamilies) == "function" then
         { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 26990 },         -- Mark of the Wild
         { 21849, 21850, 26991 },                                     -- Gift of the Wild
         { 467, 782, 1075, 8914, 9756, 9910, 26992 },                 -- Thorns
-        { 770, 778, 9749, 9907, 26993 },                             -- Faerie Fire
-        { 16857, 17390, 17391, 17392, 27011 },                       -- Faerie Fire (Feral)
+        { 770, 778, 9749, 9907, 26993, 16857, 17390, 17391, 17392, 27011 }, -- Faerie Fire (Forever: unified 770 across all forms)
         { 5176, 5177, 5178, 5179, 5180, 6780, 8905, 9912, 26984 },   -- Wrath
         { 2912, 8949, 8950, 8951, 9875, 9876, 25298, 26986 },        -- Starfire
         { 8921, 8924, 8925, 8926, 8927, 8928, 8929, 9833, 9834, 9835, 26987, 26988 }, -- Moonfire
@@ -183,12 +182,11 @@ Druid.buffBeliefs = {}
 Druid.targetBeliefs = {}
 
 local DOT_INFO = {
-    [1079]  = { key = "rip", duration = 12 },
+    [1079]  = { key = "rip", duration = 12, isFinisher = true },
     [1822]  = { key = "rake", duration = 9 },
     [5570]  = { key = "insect_swarm", duration = 12 },
     [8921]  = { key = "moonfire", duration = 12 },
     [99]    = { key = "demoralizing_roar", duration = 30 },
-    [16857] = { key = "faerie_fire_feral", duration = 40 },
     [770]   = { key = "faerie_fire", duration = 40 },
     [33876] = { key = "mangle_cat", duration = 12 },
     [33878] = { key = "mangle_bear", duration = 12 },
@@ -244,27 +242,70 @@ function Druid.RegisterCast(spellID)
         if sameFamily(id, baseID) then
             Druid.targetBeliefs[info.key] = {
                 slot = targetBeliefSlot,
+                castAt = now,
                 expires = now + info.duration,
+                isFinisher = info.isFinisher == true,
             }
             return
         end
     end
 end
 
-function Druid.IsTargetDebuffActive(spellID, key, requirePlayer)
-    local belief = Druid.targetBeliefs[key]
+-- Checks if a debuff is active on "target" (with player-only filtering when requirePlayer=true
+-- so another Druid's Rip/Rake/Moonfire is never mistaken for ours).
+-- Also detects misses/dodges/parries:
+--   1) When target auras are readable, clears any belief not confirmed after 0.7s.
+--   2) For Rip (5-CP finisher), even if target auras are secret in combat, if combo points
+--      stay at >= 5 between 0.35s and 1.8s after cast, the finisher missed/dodged/parried
+--      (combo points were refunded) -> immediately clears belief so Rip glows again!
+function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
     local now = addon.SafeNumber(GetTime(), 0) or 0
-    if type(belief) == "table" and belief.slot == targetBeliefSlot and now < belief.expires then
-        return true
+    local belief = Druid.targetBeliefs[key]
+    local hasBelief = type(belief) == "table" and belief.slot == targetBeliefSlot and now < belief.expires
+    if belief and not hasBelief then
+        Druid.targetBeliefs[key] = nil
+        belief = nil
     end
-    if belief then Druid.targetBeliefs[key] = nil end
 
-    local name = addon.SpellName(spellID)
-    if name and addon.Compat and addon.Compat.CheckDebuff
-        and addon.Compat.CheckDebuff(name, "target", requirePlayer) then
+    -- 1) Authoritative aura check (HARMFUL|PLAYER when requirePlayer=true)
+    if addon.InspectDebuff then
+        local present, readable = addon.InspectDebuff("target", spellID, requirePlayer == true)
+        if present then
+            return true
+        end
+        if readable then
+            -- Target auras are readable and our debuff is NOT present.
+            -- Allow a brief 0.7s server-latency grace right after cast, then clear belief (missed/expired/dispelled).
+            if hasBelief and belief.castAt and (now - belief.castAt) < 0.7 then
+                return true
+            end
+            if belief then Druid.targetBeliefs[key] = nil end
+            return false
+        end
+    else
+        local name = addon.SpellName(spellID)
+        if name and addon.Compat and addon.Compat.CheckDebuff
+            and addon.Compat.CheckDebuff(name, "target", requirePlayer == true) then
+            return true
+        end
+        if addon.HasDebuff("target", spellID, requirePlayer == true) then
+            return true
+        end
+    end
+
+    -- 2) Target auras are secret in combat: rely on cast belief, with finisher miss-detection
+    if hasBelief then
+        if belief.isFinisher and belief.castAt then
+            local dt = now - belief.castAt
+            if dt >= 0.35 and dt <= 1.8 and type(currentCombo) == "number" and currentCombo >= 5 then
+                -- Rip did NOT consume our 5 combo points -> missed / dodged / parried!
+                Druid.targetBeliefs[key] = nil
+                return false
+            end
+        end
         return true
     end
-    return addon.HasDebuff("target", spellID)
+    return false
 end
 
 function Druid.IsPlayerBuffActive(spellID, key, familyName)
@@ -384,8 +425,8 @@ P["bear_needs_bash"] = {
     end,
 }
 P["bear_needs_faerie_fire"] = {
-    label = LBL("Urso: sem Fogo Feérico (Feral)", "Bear: Feral Faerie Fire missing"),
-    fn = function(env) return inBearEnemy(env) and not env.targetDebuffFaerieFireFeral end,
+    label = LBL("Urso: sem Fogo Feérico (em combate)", "Bear: Faerie Fire missing (in combat)"),
+    fn = function(env) return inBearEnemy(env) and env.inCombat and not env.targetDebuffFaerieFire end,
 }
 P["bear_needs_demo"] = {
     label = LBL("Urso: sem Rugido Desmoralizante", "Bear: Demoralizing Roar missing"),
@@ -429,8 +470,8 @@ P["cat_tigers_fury"] = {
     end,
 }
 P["cat_needs_faerie_fire"] = {
-    label = LBL("Gato: sem Fogo Feérico (Feral)", "Cat: Feral Faerie Fire missing"),
-    fn = function(env) return inCatEnemy(env) and not env.isStealthed and not env.targetDebuffFaerieFireFeral end,
+    label = LBL("Gato: sem Fogo Feérico (em combate, não furtivo)", "Cat: Faerie Fire missing (in combat, not stealthed)"),
+    fn = function(env) return inCatEnemy(env) and env.inCombat and not env.isStealthed and not env.targetDebuffFaerieFire end,
 }
 P["cat_needs_mangle"] = {
     label = LBL("Gato: sem Destroçar", "Cat: Mangle missing"),

@@ -328,6 +328,9 @@ function Druid:BuildEnv(specKey)
     local lostAggro = hasEnemy and (addon.PlayerLostAggro and addon.PlayerLostAggro("target") or false) or false
     local canAttackBehind = hasEnemy and isCat and (addon.CanUseBehindAttack and addon.CanUseBehindAttack("target") or false) or false
 
+    local ffActive = hasEnemy and (isCaster or isCat or isBear)
+        and Druid.IsTargetDebuffActive(770, "faerie_fire", false) or false
+
     local env = {
         spec = specKey,
         form = form,
@@ -362,15 +365,14 @@ function Druid:BuildEnv(specKey)
         emergencyHealing = specKey == "REST" and healHealth ~= nil and healHealth <= 35,
         hasHoT = hasHoT,
 
-        -- Debuffs (API + slot belief) — only scan debuffs relevant to current form
-        targetDebuffRake = hasEnemy and isCat and Druid.IsTargetDebuffActive(1822, "rake", true) or false,
-        targetDebuffRip = hasEnemy and isCat and Druid.IsTargetDebuffActive(1079, "rip", true) or false,
+        -- Debuffs (API HARMFUL|PLAYER + slot belief with miss-reconciliation) — only scan debuffs relevant to current form
+        targetDebuffRake = hasEnemy and isCat and Druid.IsTargetDebuffActive(1822, "rake", true, combo) or false,
+        targetDebuffRip = hasEnemy and isCat and Druid.IsTargetDebuffActive(1079, "rip", true, combo) or false,
         targetDebuffMoonfire = hasEnemy and isCaster and Druid.IsTargetDebuffActive(8921, "moonfire", true) or false,
         targetDebuffInsectSwarm = hasEnemy and isCaster and Druid.IsTargetDebuffActive(5570, "insect_swarm", true) or
             false,
-        targetDebuffFaerieFire = hasEnemy and isCaster and Druid.IsTargetDebuffActive(770, "faerie_fire", false) or false,
-        targetDebuffFaerieFireFeral = hasEnemy and (isCat or isBear) and
-            Druid.IsTargetDebuffActive(16857, "faerie_fire_feral", false) or false,
+        targetDebuffFaerieFire = ffActive,
+        targetDebuffFaerieFireFeral = ffActive,
         targetDebuffMangleCat = hasEnemy and isCat and Druid.IsTargetDebuffActive(33876, "mangle_cat", false) or false,
         targetDebuffMangleBear = hasEnemy and isBear and Druid.IsTargetDebuffActive(33878, "mangle_bear", false) or false,
         targetDebuffDemoralizingRoar = hasEnemy and isBear and Druid.IsTargetDebuffActive(99, "demoralizing_roar", false) or

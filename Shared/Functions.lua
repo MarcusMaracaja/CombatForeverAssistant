@@ -507,42 +507,88 @@ function addon.HasFamilyDebuff(unit, family)
     return addon.BuffLib:Has(unit, family) and true or false
 end
 
-local function scanAura(unit, spellIDOrName, filter)
-    if not UnitExists(unit) then return false end
+local function scanAuraEx(unit, spellIDOrName, filter, onlyMine)
+    if not UnitExists(unit) then return false, false end
+    local wantIDs = nil
     local wantName
     if type(spellIDOrName) == "number" then
         wantName = addon.SpellName(spellIDOrName)
+        wantIDs = { [spellIDOrName] = true }
+        local fam = addon.Compat and addon.Compat.FamilyOf and addon.Compat.FamilyOf[spellIDOrName]
+        if type(fam) == "table" then
+            for _, fid in ipairs(fam) do wantIDs[fid] = true end
+        end
     elseif type(spellIDOrName) == "string" then
         wantName = spellIDOrName
     end
     local wantClean = wantName and normalizeSpellName(wantName) or nil
+    local queryFilter = (onlyMine and filter == "HARMFUL") and "HARMFUL|PLAYER" or filter
 
-    if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
-        for i = 1, 40 do
-            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
-            if not ok or not data or type(data) ~= "table" then break end
-            local okId, sId = pcall(function()
-                return tonumber(data.spellId or data.spellID or data.auraSpellId or data.auraSpellID)
-            end)
-            if okId and sId and type(spellIDOrName) == "number" and sId == spellIDOrName then
-                return true
+    if not (C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function") then
+        return false, false
+    end
+
+    local readable = true
+    for i = 1, 40 do
+        local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, queryFilter)
+        if not ok then
+            readable = false
+            break
+        end
+        if data == nil then
+            break -- clean end of aura list
+        end
+        if type(data) ~= "table" then
+            readable = false
+            break
+        end
+
+        local rawID = data.spellId or data.spellID or data.auraSpellId or data.auraSpellID
+        local rawName = data.name
+        local idSecret = addon.IsSecretValue(rawID)
+        local nameSecret = addon.IsSecretValue(rawName)
+        if idSecret and nameSecret then
+            readable = false
+        end
+
+        local sId = not idSecret and tonumber(rawID) or nil
+        local nameMatch = (not nameSecret) and wantClean and wantClean ~= "" and type(rawName) == "string"
+            and normalizeSpellName(rawName) == wantClean
+        local idMatch = (sId ~= nil) and wantIDs and wantIDs[sId] == true
+
+        if idMatch or nameMatch then
+            if not onlyMine then
+                return true, true
             end
-            if wantClean and wantClean ~= "" and type(data.name) == "string"
-                and not (_G.issecretvalue and issecretvalue(data.name))
-                and normalizeSpellName(data.name) == wantClean then
-                return true
+            local src = data.sourceUnit
+            if src == nil then
+                if queryFilter == "HARMFUL|PLAYER" then return true, true end
+            elseif not addon.IsSecretValue(src) then
+                if addon.UnitIsSame(src, "player") then return true, true end
+            else
+                -- sourceUnit was secret inside HARMFUL|PLAYER (Blizzard already filtered to player!)
+                if queryFilter == "HARMFUL|PLAYER" then return true, true end
+                readable = false
             end
         end
     end
-    return false
+    return false, readable
 end
 
 function addon.HasBuff(unit, spellIDOrName)
-    return scanAura(unit or "player", spellIDOrName, "HELPFUL")
+    local found = scanAuraEx(unit or "player", spellIDOrName, "HELPFUL", false)
+    return found
 end
 
-function addon.HasDebuff(unit, spellIDOrName)
-    return scanAura(unit or "target", spellIDOrName, "HARMFUL")
+function addon.HasDebuff(unit, spellIDOrName, onlyMine)
+    local found = scanAuraEx(unit or "target", spellIDOrName, "HARMFUL", onlyMine == true)
+    return found
+end
+
+-- Returns (present, readable). When onlyMine=true, queries "HARMFUL|PLAYER" so another
+-- player's debuff (e.g. another Druid's Rip or Rake) is never mistaken for ours.
+function addon.InspectDebuff(unit, spellIDOrName, onlyMine)
+    return scanAuraEx(unit or "target", spellIDOrName, "HARMFUL", onlyMine == true)
 end
 
 -- ---------------------------------------------------------------------------

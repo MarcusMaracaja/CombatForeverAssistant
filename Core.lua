@@ -730,20 +730,24 @@ local function CheckAura(filter, defaultUnit, SpellName, unit, mine)
     if #wanted == 0 then return false end
     local wantClean = {}
     for _, w in ipairs(wanted) do wantClean[w:lower()] = true end
+    local queryFilter = (mine and filter == "HARMFUL") and "HARMFUL|PLAYER" or filter
     if C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function" then
         for i = 1, 40 do
-            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
+            local ok, data = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, queryFilter)
             if not ok or not data or type(data) ~= "table" then break end
             local name = data.name
             if _G.issecretvalue and issecretvalue(name) then break end
             if name and wantClean[name:lower()] then
                 if not mine then return true end
                 local source = data.sourceUnit
-                if source == nil or _G.issecretvalue and issecretvalue(source) then return false end
-                local okU, same = pcall(UnitIsUnit, source, "player")
-                if okU and same then return true end
-                local okP, sameP = pcall(UnitIsUnit, source, "pet")
-                if okP and sameP then return true end
+                if source == nil then
+                    if queryFilter == "HARMFUL|PLAYER" then return true end
+                elseif not (_G.issecretvalue and issecretvalue(source)) then
+                    local okU, same = pcall(UnitIsUnit, source, "player")
+                    if okU and addon.SafeBoolean and addon.SafeBoolean(same, false) == true then return true end
+                    local okP, sameP = pcall(UnitIsUnit, source, "pet")
+                    if okP and addon.SafeBoolean and addon.SafeBoolean(sameP, false) == true then return true end
+                end
             end
         end
     elseif type(UnitBuff) == "function" or type(UnitDebuff) == "function" then
