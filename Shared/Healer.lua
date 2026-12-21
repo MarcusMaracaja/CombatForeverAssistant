@@ -268,16 +268,25 @@ function Healer.ScanUnitDispellable(unit)
     if not unit or not (C_UnitAuras and type(C_UnitAuras.GetAuraDataByIndex) == "function") then
         return out
     end
-    for i = 1, 40 do
-        local ok, aura = safeCall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HARMFUL")
-        if not ok or type(aura) ~= "table" then break end
-        local okD, dType = pcall(function() return aura.dispelName end)
-        dType = okD and safeStr(dType, nil) or nil
-        if dType == "Magic" then out.magic = true
-        elseif dType == "Disease" then out.disease = true
-        elseif dType == "Poison" then out.poison = true
-        elseif dType == "Curse" then out.curse = true
+    local function scanFilter(filter)
+        for i = 1, 40 do
+            local ok, aura = safeCall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
+            if not ok or type(aura) ~= "table" then break end
+            local okD, dType = pcall(function() return aura.dispelName end)
+            dType = okD and safeStr(dType, nil) or nil
+            if dType then
+                local low = dType:lower()
+                if low == "magic" or low == "magia" then out.magic = true
+                elseif low == "disease" or low == "doença" or low == "doenca" then out.disease = true
+                elseif low == "poison" or low == "veneno" then out.poison = true
+                elseif low == "curse" or low == "maldição" or low == "maldicao" then out.curse = true
+                end
+            end
         end
+    end
+    scanFilter("HARMFUL")
+    if not (out.magic or out.disease or out.poison or out.curse) then
+        scanFilter("HARMFUL|RAID")
     end
     return out
 end

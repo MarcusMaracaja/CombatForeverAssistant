@@ -9,7 +9,7 @@ local _, addon = ...
 local Druid = addon.modules.DRUID
 local L = addon.L
 
-local EXTRA_KEYS = { mark = true, thorns = true, aquatic = true, travel = true }
+local EXTRA_KEYS = { mark = true, thorns = true, aquatic = true, travel = true, ally_help = true }
 local TRAVEL_RUN_DELAY = 4
 local lastLandForm = nil
 local pendingRestoreForm = nil
@@ -22,6 +22,7 @@ local BUFF_RESTORE_SPELLS = {
     [21849] = true, [21850] = true, [26991] = true, -- Gift of the Wild
     [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true, [26992] = true, -- Thorns
     [16864] = true, -- Omen of Clarity (cross-tree Balance 11-pt self-buff used by Feral/Balance hybrids)
+    [2893] = true, [8946] = true, [2782] = true, [29166] = true, -- Abolish/Cure Poison, Remove Curse, Innervate
 }
 
 local function rememberFeralPreference(formKey)
@@ -95,8 +96,11 @@ tracker:SetScript("OnEvent", function(_, event, ...)
                 pendingRestoreForm = nil
                 pendingRestoreUntil = 0
             elseif sid and BUFF_RESTORE_SPELLS[sid] then
-                -- After casting a self-buff (Mark / Gift / Thorns) on ourselves, remember to return to last form
-                if not (addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()) then
+                -- After casting a self-buff/dispel on ourselves OR helping a friendly player,
+                -- remember to return to our previous shapeshift form (never triggers on friendly NPCs).
+                local onFriendlyNPC = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
+                    and not (addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer())
+                if not onFriendlyNPC then
                     local prevForm = lastLandForm
                     if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
                         pendingRestoreForm = prevForm
@@ -472,7 +476,7 @@ local function formRestoreSpellID(formKey)
     return 1066
 end
 
-local function trySuggestSelfSpell(spellID)
+local function trySuggestSelfSpell(spellID, color)
     local knownID = (addon.Compat and addon.Compat.HighestKnownSpellID
         and addon.Compat.HighestKnownSpellID(spellID)) or spellID
     if not knownID then return nil end
@@ -482,7 +486,170 @@ local function trySuggestSelfSpell(spellID)
             SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
             Unit = "player", NoRangeCheck = true,
         }) then
-        return { spellID = knownID, color = "Utility" }
+        return { spellID = knownID, color = color or "Utility" }
+    end
+    return nil
+end
+
+local function trySuggestAllySpell(spellID, unit, color, maxYards)
+    local knownID = (addon.Compat and addon.Compat.HighestKnownSpellID
+        and addon.Compat.HighestKnownSpellID(spellID))
+    if not knownID then return nil end
+    local name = addon.SpellName and addon.SpellName(knownID)
+    if not name or addon:IsPressSuppressed(name) then return nil end
+    if unit ~= "player" and addon.Healer and type(addon.Healer.IsUnitInRange) == "function" then
+        local inRange = addon.Healer.IsUnitInRange(unit, knownID, maxYards or 30)
+        if not inRange then return nil end
+    end
+    if addon.CheckCastable({
+            SpellID = knownID, SpellName = name, EnemyTargetNeeded = false,
+            Unit = unit, NoRangeCheck = (unit == "player"),
+        }) then
+        return { spellID = knownID, color = color or "Utility" }
+    end
+    return nil
+end
+
+local function unitHasAbolishPoison(unit)
+    if unit == "target" and Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("abolish_poison") then
+        return true
+    end
+    if unit == "player" and Druid.IsPlayerBuffActive and Druid.IsPlayerBuffActive(2893, "abolish_poison") then
+        return true
+    end
+    if addon.HasBuff and (addon.HasBuff(unit, 2893) or addon.HasBuff(unit, 3137)) then
+        return true
+    end
+    return false
+end
+
+-- Friendly PLAYER target assistance (strictly ignores NPCs/enemies):
+--   1) Dead ally: Rebirth (in combat) / Revive (out of combat, standing)
+--   2) Dispellable debuffs: Poison -> Abolish Poison (2893) / Cure Poison (8946);
+--                           Curse  -> Remove Curse (2782)
+--   3) Emergency / injury heals (when ally HP is readable)
+--   4) Low-mana caster ally in combat -> Innervate (29166)
+--   5) Missing buffs (when ally auras are readable, never loops on secret auras):
+--      Mark of the Wild (1126) & Thorns (467)
+local function allySupportSuggestion(env)
+    if not Druid:IsExtraSuggestionEnabled("ally_help") then return nil end
+    if not (addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer()) then
+        return nil
+    end
+
+    local isDead = addon.Healer and addon.Healer.IsUnitDead and addon.Healer.IsUnitDead("target") or false
+    if isDead then
+        if env.inCombat then
+            local s = trySuggestAllySpell(20484, "target", "Defensive", 30) -- Rebirth (Battle Res)
+            if s then return s end
+        elseif not env.isMoving then
+            local s = trySuggestAllySpell(50769, "target", "Utility", 30) -- Revive (out-of-combat Res)
+            if s then return s end
+        end
+        return nil
+    end
+
+    -- 2) Remove Poison (Abolish Poison preferred, Cure Poison fallback) & Remove Curse
+    if addon.Healer and type(addon.Healer.ScanUnitDispellable) == "function" then
+        local disp = addon.Healer.ScanUnitDispellable("target")
+        if disp.poison and not unitHasAbolishPoison("target") then
+            local s = trySuggestAllySpell(2893, "target", "Defensive", 30) -- Abolish Poison
+            if s then return s end
+            if not (Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("cure_poison")) then
+                local s2 = trySuggestAllySpell(8946, "target", "Defensive", 30) -- Cure Poison
+                if s2 then return s2 end
+            end
+        end
+        if disp.curse and not (Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("remove_curse")) then
+            local s = trySuggestAllySpell(2782, "target", "Defensive", 30) -- Remove Curse
+            if s then return s end
+        end
+    end
+
+    -- 3) Save injured ally (when HP is readable)
+    local allyHP = healthPct("target")
+    if allyHP ~= nil and allyHP < 90 then
+        local hasHoT = (addon.HasBuff and (addon.HasBuff("target", 774) or addon.HasBuff("target", 8936))) or false
+        if allyHP <= 45 then
+            if env.inCombat and not env.naturesSwiftnessActive then
+                local ns = trySuggestSelfSpell(17116, "Defensive")
+                if ns then return ns end
+            end
+            if hasHoT then
+                local sm = trySuggestAllySpell(18562, "target", "Defensive", 40) -- Swiftmend
+                if sm then return sm end
+            end
+            if not env.isMoving then
+                local rg = trySuggestAllySpell(8936, "target", "Defensive", 40) -- Regrowth
+                if rg then return rg end
+                local ht = trySuggestAllySpell(5185, "target", "Defensive", 40) -- Healing Touch
+                if ht then return ht end
+            end
+        elseif allyHP <= 70 and not env.isMoving then
+            local rg = trySuggestAllySpell(8936, "target", "Defensive", 40)
+            if rg then return rg end
+        end
+        if not hasHoT then
+            local rj = trySuggestAllySpell(774, "target", "Defensive", 40) -- Rejuvenation
+            if rj then return rj end
+        end
+    end
+
+    -- 4) Innervate low-mana caster/healer ally in combat
+    if env.inCombat and addon.TargetUsesMana and addon.TargetUsesMana()
+        and not (Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("innervate"))
+        and not (addon.HasBuff and addon.HasBuff("target", 29166)) then
+        local allyMana = powerPct("target", 0)
+        if allyMana ~= nil and allyMana <= 25 then
+            local iv = trySuggestAllySpell(29166, "target", "Utility", 30)
+            if iv then return iv end
+        end
+    end
+
+    -- 5) Missing buffs on friendly player (Mark of the Wild & Thorns)
+    -- Only suggest when target auras are readable (never spam if auras are secret),
+    -- and avoid dropping Bear/Cat during combat for non-urgent stat buffs.
+    if not (env.inCombat and (env.form == "CAT" or env.form == "BEAR")) and not env.isStealthed then
+        if Druid:IsExtraSuggestionEnabled("mark")
+            and not (Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("mark"))
+            and addon.InspectBuff then
+            local hasMark, readable = addon.InspectBuff("target", 1126, "MarkOfTheWild")
+            if readable and not hasMark then
+                local s = trySuggestAllySpell(1126, "target", "Utility", 30)
+                if s then return s end
+            end
+        end
+        if Druid:IsExtraSuggestionEnabled("thorns")
+            and not (Druid.IsAllyBuffBeliefActive and Druid.IsAllyBuffBeliefActive("thorns"))
+            and addon.InspectBuff then
+            local hasThorns, readable = addon.InspectBuff("target", 467, "Thorns")
+            if readable and not hasThorns then
+                local s = trySuggestAllySpell(467, "target", "Utility", 30)
+                if s then return s end
+            end
+        end
+    end
+
+    return nil
+end
+
+-- Self-cleanse Poison / Curse when not targeting a friendly NPC and not fighting in Bear/Cat
+local function selfDispelSuggestion(env)
+    if not Druid:IsExtraSuggestionEnabled("ally_help") then return nil end
+    if env.isStealthed then return nil end
+    if env.inCombat and (env.form == "CAT" or env.form == "BEAR") then return nil end
+    if addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther() then return nil end
+    if not (addon.Healer and type(addon.Healer.ScanUnitDispellable) == "function") then return nil end
+    local disp = addon.Healer.ScanUnitDispellable("player")
+    if disp.poison and not unitHasAbolishPoison("player") then
+        local s = trySuggestSelfSpell(2893, "Defensive")
+        if s then return s end
+        local s2 = trySuggestSelfSpell(8946, "Defensive")
+        if s2 then return s2 end
+    end
+    if disp.curse then
+        local s = trySuggestSelfSpell(2782, "Defensive")
+        if s then return s end
     end
     return nil
 end
@@ -557,6 +724,8 @@ local function smartFormAndExtraSuggestion(env)
         if env.spec == "FER" and env.inCombat and env.hasActiveEnemy and env.inMeleeRange == true then
             return trySuggestSelfSpell(favSpellID)
         end
+        local allyHelp = allySupportSuggestion(env)
+        if allyHelp then return allyHelp end
         return nil
     end
 
@@ -572,6 +741,22 @@ local function smartFormAndExtraSuggestion(env)
         end
     else
         runningSince = nil
+    end
+
+    -- C2) TARGETED FRIENDLY PLAYER SUPPORT (Revive/Rebirth, Remove Poison/Curse, Heal, Innervate, Mark/Thorns):
+    -- Strictly ignores NPCs (UnitIsPlayer == true); takes priority over form restore until ally is helped!
+    local allyHelp = allySupportSuggestion(env)
+    if allyHelp then
+        if pendingRestoreForm ~= nil and pendingRestoreUntil > 0 then
+            pendingRestoreUntil = now + 15
+        end
+        return allyHelp
+    end
+
+    -- C3) SELF-CLEANSE Poison / Curse (when safe and not targeting a friendly NPC):
+    local selfDispel = selfDispelSuggestion(env)
+    if selfDispel then
+        return selfDispel
     end
 
     -- D) MISSING EXTRA BUFFS (Mark of the Wild / Thorns) — never force dropping Bear/Cat in combat:
@@ -713,8 +898,9 @@ if addon.RotationEditor and addon.RotationEditor.Attach then
     local EXTRAS = {
         { key = "mark",    labelKey = "druid_extra_mark",    fallback = "Mark of the Wild" },
         { key = "thorns",  labelKey = "druid_extra_thorns",  fallback = "Thorns" },
-        { key = "aquatic", labelKey = "druid_extra_aquatic", fallback = "Aquatic Form (swimming)" },
-        { key = "travel",  labelKey = "druid_extra_travel",  fallback = "Travel Form (running 4s outdoors)" },
+        { key = "aquatic",   labelKey = "druid_extra_aquatic",   fallback = "Aquatic Form (swimming)" },
+        { key = "travel",    labelKey = "druid_extra_travel",    fallback = "Travel Form (running 4s outdoors)" },
+        { key = "ally_help", labelKey = "druid_extra_ally_help", fallback = "Help selected friendly player (buffs, dispel, res)" },
     }
     local function renderExtraTab(scrollChild, mod, rows)
         local y = -4

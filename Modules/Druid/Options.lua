@@ -90,6 +90,9 @@ local function BuildDruidTab(host)
     checkbox(L["druid_extra_travel"], Druid:IsExtraSuggestionEnabled("travel"), function(enabled)
         Druid:SetExtraSuggestionEnabled("travel", enabled)
     end)
+    checkbox(L["druid_extra_ally_help"], Druid:IsExtraSuggestionEnabled("ally_help"), function(enabled)
+        Druid:SetExtraSuggestionEnabled("ally_help", enabled)
+    end)
     setContentHeight(-y + 12)
 end
 

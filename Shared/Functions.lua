@@ -159,6 +159,29 @@ function addon.TargetIsFriendlyOther()
     return false
 end
 
+-- Returns true ONLY when "target" is another friendly PLAYER (never an NPC or pet,
+-- never the player themselves, never an attackable enemy).
+function addon.TargetIsFriendlyOtherPlayer()
+    if not UnitExists("target") then return false end
+    if addon.UnitIsSame("target", "player") then return false end
+    if type(UnitIsPlayer) ~= "function" then return false end
+    local okP, isPlayer = pcall(UnitIsPlayer, "target")
+    if not okP or addon.SafeBoolean(isPlayer, false) ~= true then return false end
+    if type(UnitCanAttack) == "function" then
+        local okA, canAtk = pcall(UnitCanAttack, "player", "target")
+        if okA and addon.SafeBoolean(canAtk, false) == true then return false end
+    end
+    if type(UnitIsFriend) == "function" then
+        local okF, isFriend = pcall(UnitIsFriend, "player", "target")
+        if okF and addon.SafeBoolean(isFriend, false) == true then return true end
+    end
+    if type(UnitCanAssist) == "function" then
+        local okAs, canAssist = pcall(UnitCanAssist, "player", "target")
+        if okAs and addon.SafeBoolean(canAssist, false) == true then return true end
+    end
+    return false
+end
+
 function addon.TargetUsesMana()
     if not UnitExists("target") then return false end
     local ok, t = pcall(UnitPowerType, "target")
@@ -589,6 +612,23 @@ end
 -- player's debuff (e.g. another Druid's Rip or Rake) is never mistaken for ours.
 function addon.InspectDebuff(unit, spellIDOrName, onlyMine)
     return scanAuraEx(unit or "target", spellIDOrName, "HARMFUL", onlyMine == true)
+end
+
+-- Returns (present, readable) for a HELPFUL buff on any unit (self or friendly target).
+-- Checks BuffLib family first (if provided) and falls back to full C_UnitAuras scan.
+function addon.InspectBuff(unit, spellIDOrName, familyName)
+    unit = unit or "player"
+    local buffLibReadable = false
+    if familyName and addon.BuffLib and addon.BuffLib.Status then
+        local ok, st = pcall(addon.BuffLib.Status, addon.BuffLib, unit, familyName)
+        if ok and type(st) == "table" then
+            if st.present then return true, true end
+            if st.readable then buffLibReadable = true end
+        end
+    end
+    local present, readable = scanAuraEx(unit, spellIDOrName, "HELPFUL", false)
+    if present then return true, true end
+    return false, (readable or buffLibReadable)
 end
 
 -- ---------------------------------------------------------------------------

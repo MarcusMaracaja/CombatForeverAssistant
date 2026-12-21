@@ -53,6 +53,11 @@ if addon.Compat and type(addon.Compat.RegisterSpellFamilies) == "function" then
         { 17116 },                                                   -- Nature's Swiftness
         { 18562 },                                                   -- Swiftmend
         { 29166 },                                                   -- Innervate
+        { 2893 },                                                    -- Abolish Poison
+        { 8946 },                                                    -- Cure Poison
+        { 2782 },                                                    -- Remove Curse
+        { 20484, 20739, 20742, 20747, 20748, 26994 },                -- Rebirth (Battle Res)
+        { 50769, 50768, 50767, 50766, 50765, 50764, 50763 },         -- Revive (Out-of-combat Res)
     })
 end
 
@@ -180,6 +185,7 @@ end
 local targetBeliefSlot = 0
 Druid.buffBeliefs = {}
 Druid.targetBeliefs = {}
+Druid.allyBuffBeliefs = {}
 
 local DOT_INFO = {
     [1079]  = { key = "rip", duration = 12, isFinisher = true },
@@ -201,11 +207,23 @@ end
 function Druid.OnTargetChanged()
     targetBeliefSlot = targetBeliefSlot + 1
     wipe(Druid.targetBeliefs)
+    wipe(Druid.allyBuffBeliefs)
 end
 
 function Druid.ClearAllBeliefs()
     wipe(Druid.buffBeliefs)
     wipe(Druid.targetBeliefs)
+    wipe(Druid.allyBuffBeliefs)
+end
+
+function Druid.IsAllyBuffBeliefActive(key)
+    local b = Druid.allyBuffBeliefs[key]
+    local now = addon.SafeNumber(GetTime(), 0) or 0
+    if type(b) == "table" and b.slot == targetBeliefSlot and now < b.expires then
+        return true
+    end
+    if b then Druid.allyBuffBeliefs[key] = nil end
+    return false
 end
 
 function Druid.RegisterCast(spellID)
@@ -214,14 +232,41 @@ function Druid.RegisterCast(spellID)
     local now = addon.SafeNumber(GetTime(), 0) or 0
 
     local friendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
+    local friendlyPlayer = addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer()
     if sameFamily(id, 1126) or sameFamily(id, 21849) then
         if not friendlyOther then
             Druid.buffBeliefs.mark_of_the_wild = { expires = now + 1800 }
+        elseif friendlyPlayer then
+            Druid.allyBuffBeliefs.mark = { slot = targetBeliefSlot, expires = now + 3.0 }
         end
         return
     elseif sameFamily(id, 467) then
         if not friendlyOther then
             Druid.buffBeliefs.thorns = { expires = now + 600 }
+        elseif friendlyPlayer then
+            Druid.allyBuffBeliefs.thorns = { slot = targetBeliefSlot, expires = now + 3.0 }
+        end
+        return
+    elseif id == 2893 then
+        if friendlyPlayer then
+            Druid.allyBuffBeliefs.abolish_poison = { slot = targetBeliefSlot, expires = now + 8.0 }
+        else
+            Druid.buffBeliefs.abolish_poison = { expires = now + 8.0 }
+        end
+        return
+    elseif id == 8946 then
+        if friendlyPlayer then
+            Druid.allyBuffBeliefs.cure_poison = { slot = targetBeliefSlot, expires = now + 1.5 }
+        end
+        return
+    elseif id == 2782 then
+        if friendlyPlayer then
+            Druid.allyBuffBeliefs.remove_curse = { slot = targetBeliefSlot, expires = now + 1.5 }
+        end
+        return
+    elseif id == 29166 then
+        if friendlyPlayer then
+            Druid.allyBuffBeliefs.innervate = { slot = targetBeliefSlot, expires = now + 20.0 }
         end
         return
     elseif sameFamily(id, 5217) then
