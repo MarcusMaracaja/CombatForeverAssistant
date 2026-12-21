@@ -1,0 +1,245 @@
+name: Release to CurseForge & GitHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (leave empty to read from CombatForeverAssistant.toc)'
+        required: false
+        default: ''
+      release_type:
+        description: 'CurseForge release channel'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - release
+          - beta
+          - alpha
+      game_version:
+        description: 'Target WoW Forever version on CurseForge'
+        required: true
+        default: '1.60.1'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_PROJECT_ID: '1845756'
+      ADDON_NAME: 'CombatForeverAssistant'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version, release type and changelog
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          INPUT_VER="${{ github.event.inputs.version }}"
+          INPUT_TYPE="${{ github.event.inputs.release_type }}"
+          GAME_VER="${{ github.event.inputs.game_version }}"
+          GAME_VER="${GAME_VER:-1.60.1}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+            VERSION="${TAG_NAME#v}"
+          elif [[ -n "${INPUT_VER}" ]]; then
+            VERSION="${INPUT_VER#v}"
+            TAG_NAME="v${VERSION}"
+          else
+            VERSION="$(grep -E '^## Version:' CombatForeverAssistant.toc | head -n1 | sed -E 's/^## Version:[[:space:]]*//' | tr -d '\r')"
+            TAG_NAME="v${VERSION}"
+          fi
+
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::Could not determine addon version."
+            exit 1
+          fi
+
+          if [[ -n "${INPUT_TYPE}" && "${INPUT_TYPE}" != "auto" ]]; then
+            RELEASE_TYPE="${INPUT_TYPE}"
+          else
+            LOW_VER="$(echo "${VERSION}" | tr '[:upper:]' '[:lower:]')"
+            if [[ "${LOW_VER}" == *alpha* ]]; then
+              RELEASE_TYPE="alpha"
+            elif [[ "${LOW_VER}" == *beta* ]]; then
+              RELEASE_TYPE="beta"
+            else
+              RELEASE_TYPE="release"
+            fi
+          fi
+
+          PREV_TAG="$(git describe --tags --abbrev=0 --exclude="${TAG_NAME}" 2>/dev/null || true)"
+          {
+            echo "## Combat Forever Assistant v${VERSION}"
+            echo ""
+            echo "### Changes"
+            if [[ -n "${PREV_TAG}" ]]; then
+              git log "${PREV_TAG}..HEAD" --pretty=format:'- %s (%h)'
+            else
+              git log -n 20 --pretty=format:'- %s (%h)'
+            fi
+            echo ""
+          } > /tmp/changelog.md
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_type=${RELEASE_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "game_version=${GAME_VER}" >> "$GITHUB_OUTPUT"
+
+          echo "=== Release metadata ==="
+          echo "Version:      ${VERSION}"
+          echo "Tag:          ${TAG_NAME}"
+          echo "Release type: ${RELEASE_TYPE}"
+          echo "Game version: ${GAME_VER}"
+          echo "=== Changelog ==="
+          cat /tmp/changelog.md
+
+      - name: Build clean addon ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          STAGE="dist/${ADDON_NAME}"
+          ZIP_PATH="dist/${ADDON_NAME}-${VERSION}.zip"
+
+          rm -rf dist
+          mkdir -p "${STAGE}"
+
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.gitignore' \
+            --exclude='.pkgmeta' \
+            --exclude='memory' \
+            --exclude='dist' \
+            --exclude='CFA_button.jpg' \
+            --exclude='CombatForeverAssistantLOGO.jpg' \
+            ./ "${STAGE}/"
+
+          # Keep packaged .toc Version in sync with the release version
+          sed -i -E "s/^## Version:.*/## Version: ${VERSION}/" "${STAGE}/${ADDON_NAME}.toc"
+
+          (cd dist && zip -r -9 "${ADDON_NAME}-${VERSION}.zip" "${ADDON_NAME}")
+          ls -lh "${ZIP_PATH}"
+          unzip -l "${ZIP_PATH}" | tail -n 5
+
+      - name: Upload to CurseForge
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TYPE: ${{ steps.meta.outputs.release_type }}
+          GAME_VERSION: ${{ steps.meta.outputs.game_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${CF_API_KEY}" ]]; then
+            echo "::error::Secret CF_API_KEY is not configured in GitHub repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          ZIP_PATH="dist/${ADDON_NAME}-${VERSION}.zip"
+
+          # Query CurseForge WoW game versions and resolve the exact numeric ID for 1.60.1
+          HTTP_CODE="$(curl -sS -w '%{http_code}' -o /tmp/cf_versions.json \
+            -H "X-Api-Token: ${CF_API_KEY}" \
+            "https://wow.curseforge.com/api/game/versions")"
+
+          if [[ "${HTTP_CODE}" != "200" ]]; then
+            echo "::error::Failed to fetch CurseForge game versions (HTTP ${HTTP_CODE}):"
+            cat /tmp/cf_versions.json
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, os, sys
+
+          game_ver = os.environ["GAME_VERSION"].strip()
+          version = os.environ["VERSION"].strip()
+          release_type = os.environ["RELEASE_TYPE"].strip()
+          addon_name = os.environ["ADDON_NAME"].strip()
+
+          with open("/tmp/cf_versions.json", "r", encoding="utf-8") as f:
+              versions = json.load(f)
+
+          slug_target = game_ver.replace(".", "-").lower()
+          matches = [v for v in versions if str(v.get("name", "")).strip() == game_ver]
+          if not matches:
+              matches = [v for v in versions if str(v.get("slug", "")).strip().lower() == slug_target]
+          if not matches:
+              matches = [v for v in versions if game_ver in str(v.get("name", ""))]
+
+          if not matches:
+              sample = [v for v in versions if "1.60" in str(v.get("name", "")) or "forever" in str(v.get("name", "")).lower()]
+              print(f"ERROR: Could not find game version '{game_ver}' in CurseForge API.", file=sys.stderr)
+              print("Related versions returned by CurseForge:", json.dumps(sample[:20], indent=2), file=sys.stderr)
+              sys.exit(1)
+
+          chosen = matches[-1]
+          print("Matched CurseForge game version:", json.dumps(chosen))
+
+          with open("/tmp/changelog.md", "r", encoding="utf-8") as f:
+              changelog = f.read().strip()
+
+          metadata = {
+              "changelog": changelog,
+              "changelogType": "markdown",
+              "displayName": f"{addon_name} v{version}",
+              "gameVersions": [int(chosen["id"])],
+              "releaseType": release_type,
+          }
+
+          with open("/tmp/cf_metadata.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, ensure_ascii=False)
+          PY
+
+          UPLOAD_CODE="$(curl -sS -w '%{http_code}' -o /tmp/cf_upload.json \
+            -H "X-Api-Token: ${CF_API_KEY}" \
+            --form-string "metadata=$(cat /tmp/cf_metadata.json)" \
+            -F "file=@${ZIP_PATH}" \
+            "https://wow.curseforge.com/api/projects/${CF_PROJECT_ID}/upload-file")"
+
+          echo "CurseForge upload HTTP ${UPLOAD_CODE}:"
+          cat /tmp/cf_upload.json
+          echo ""
+
+          if [[ "${UPLOAD_CODE}" != "200" ]]; then
+            echo "::error::CurseForge upload failed (HTTP ${UPLOAD_CODE})."
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+          RELEASE_TYPE: ${{ steps.meta.outputs.release_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_PATH="dist/${ADDON_NAME}-${VERSION}.zip"
+          PRERELEASE_FLAG=""
+          if [[ "${RELEASE_TYPE}" != "release" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" "${ZIP_PATH}" --clobber
+            gh release edit "${TAG_NAME}" --notes-file /tmp/changelog.md
+          else
+            gh release create "${TAG_NAME}" "${ZIP_PATH}" \
+              --title "${ADDON_NAME} v${VERSION}" \
+              --notes-file /tmp/changelog.md \
+              ${PRERELEASE_FLAG}
+          fi
