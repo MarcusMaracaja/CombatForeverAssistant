@@ -226,11 +226,13 @@ local HYBRID_FOOD_DRINK_IDS = {
 local knownFoodSpellIDs = {}
 local knownDrinkSpellIDs = {}
 
--- Beliefs populated on UNIT_SPELLCAST_SUCCEEDED / SENT so glow stops immediately
+-- Beliefs populated on UNIT_SPELLCAST_START / SUCCEEDED / SENT so glow stops immediately
 local POST_COMBAT_WINDOW = 20 -- seconds after leaving combat when HP/Mana are secret (nil)
+local SELF_HEAL_SUPPRESS_WINDOW = 5 -- seconds after a healing spell cast to suppress Food/Water
 local state = {
     eatingBeliefUntil = 0,
     drinkingBeliefUntil = 0,
+    selfHealingUntil = 0,
     postCombatFoodUntil = 0,
     postCombatDrinkUntil = 0,
     usedItemUntil = {},      -- [itemID] = timestamp
@@ -239,6 +241,102 @@ local state = {
     lastCastByName = {},     -- [normalizedName] = timestamp
     lastCastSummary = nil,
 }
+
+-- Active self-heal HoT / channel aura IDs on "player" (while ticking, never suggest Food/Water)
+local SELF_HEAL_HOT_IDS = {
+    -- Druid: Rejuvenation, Regrowth, Tranquility, Frenzied Regeneration
+    [774] = true, [1058] = true, [1430] = true, [2090] = true, [2091] = true, [3627] = true,
+    [8910] = true, [9839] = true, [9840] = true, [9841] = true, [25299] = true, [26981] = true,
+    [8936] = true, [8938] = true, [8939] = true, [8940] = true, [8941] = true, [9750] = true,
+    [9856] = true, [9857] = true, [9858] = true, [26980] = true,
+    [740] = true, [8918] = true, [9862] = true, [9863] = true, [26983] = true,
+    [22842] = true, [22895] = true, [22896] = true,
+    -- Priest: Renew
+    [139] = true, [6074] = true, [6075] = true, [6076] = true, [6077] = true, [6078] = true,
+    [10927] = true, [10928] = true, [10929] = true, [25315] = true, [25221] = true, [25222] = true,
+    -- First Aid bandages
+    [746] = true, [1159] = true, [3267] = true, [3268] = true, [7926] = true, [7927] = true,
+    [10838] = true, [10839] = true, [18608] = true, [18610] = true, [27030] = true, [27031] = true,
+}
+
+-- Direct healing spell IDs (Druid, Priest, Shaman, Paladin)
+local SELF_HEAL_CAST_IDS = {
+    -- Druid: Healing Touch, Swiftmend
+    [5185] = true, [5186] = true, [5187] = true, [5188] = true, [5189] = true, [6778] = true,
+    [8903] = true, [9758] = true, [9888] = true, [9889] = true, [25297] = true, [26978] = true, [26979] = true,
+    [18562] = true,
+    -- Priest: Lesser Heal, Heal, Greater Heal, Flash Heal, Prayer of Healing, Desperate Prayer, Penance
+    [2050] = true, [2052] = true, [2053] = true, [2054] = true, [2055] = true, [6063] = true, [6064] = true,
+    [2060] = true, [10963] = true, [10964] = true, [10965] = true, [25314] = true,
+    [2061] = true, [9472] = true, [9473] = true, [9474] = true, [10915] = true, [10916] = true, [10917] = true, [25233] = true, [25235] = true,
+    [596] = true, [996] = true, [10960] = true, [10961] = true, [25316] = true,
+    [19236] = true, [19238] = true, [19240] = true, [19241] = true, [19242] = true, [19243] = true, [25437] = true,
+    [47540] = true,
+    -- Shaman: Healing Wave, Lesser Healing Wave, Chain Heal
+    [331] = true, [332] = true, [547] = true, [913] = true, [939] = true, [959] = true, [8005] = true,
+    [10395] = true, [10396] = true, [25357] = true, [25391] = true, [25396] = true,
+    [8004] = true, [8008] = true, [8010] = true, [10466] = true, [10467] = true, [10468] = true, [25420] = true,
+    [1064] = true, [10622] = true, [10623] = true, [25422] = true, [25423] = true,
+    -- Paladin: Holy Light, Flash of Light, Holy Shock, Lay on Hands
+    [635] = true, [639] = true, [647] = true, [1026] = true, [1042] = true, [3472] = true,
+    [10328] = true, [10329] = true, [25292] = true, [27135] = true, [27136] = true,
+    [19750] = true, [19939] = true, [19940] = true, [19941] = true, [19942] = true, [19943] = true, [27137] = true,
+    [20473] = true, [20929] = true, [20930] = true, [27174] = true, [33072] = true,
+    [633] = true, [2800] = true, [10310] = true, [27154] = true,
+}
+
+local SELF_HEAL_HOT_BASE_IDS = { 774, 8936, 740, 22842, 139 }
+local SELF_HEAL_CAST_BASE_IDS = { 774, 8936, 5185, 18562, 740, 139, 2050, 2054, 2060, 2061, 596, 19236, 47540, 331, 8004, 1064, 635, 19750, 20473, 633 }
+local selfHealHotNamesCache, selfHealCastNamesCache
+
+local function getSelfHealHotNames()
+    if selfHealHotNamesCache then return selfHealHotNamesCache end
+    selfHealHotNamesCache = {}
+    for _, bid in ipairs(SELF_HEAL_HOT_BASE_IDS) do
+        local nm = addon.SpellName and addon.SpellName(bid)
+        if type(nm) == "string" and nm ~= "" then
+            selfHealHotNamesCache[normalizeText(nm)] = true
+        end
+    end
+    return selfHealHotNamesCache
+end
+
+local function isHealSpellCast(spellID, normName)
+    if spellID and (SELF_HEAL_HOT_IDS[spellID] or SELF_HEAL_CAST_IDS[spellID]) then
+        return true
+    end
+    if type(normName) == "string" and normName ~= "" then
+        if not selfHealCastNamesCache then
+            selfHealCastNamesCache = {}
+            for _, bid in ipairs(SELF_HEAL_CAST_BASE_IDS) do
+                local nm = addon.SpellName and addon.SpellName(bid)
+                if type(nm) == "string" and nm ~= "" then
+                    selfHealCastNamesCache[normalizeText(nm)] = true
+                end
+            end
+        end
+        if selfHealCastNamesCache[normName] then return true end
+    end
+    return false
+end
+
+local function isSelfHealingWithAbilities(aurasByID, aurasByName)
+    local t = now()
+    if t < state.selfHealingUntil then return true end
+    -- Actively casting or channeling any spell (e.g. Healing Touch, Regrowth, Bandage)
+    if addon.CastingOrChanneling and addon.CastingOrChanneling(nil, "player") then
+        return true
+    end
+    -- Active healing-over-time aura on "player" (Rejuvenation, Regrowth, Renew, Tranquility, Bandage)
+    for sid in pairs(aurasByID) do
+        if SELF_HEAL_HOT_IDS[sid] then return true end
+    end
+    local hotNames = getSelfHealHotNames()
+    for nm in pairs(aurasByName) do
+        if hotNames[nm] then return true end
+    end
+    return false
+end
 
 local function nameLooksLikeFood(foldedName)
     if type(foldedName) ~= "string" or foldedName == "" then return false end
@@ -315,6 +413,11 @@ end
 
 local function checkEatingDrinking(aurasByID, aurasByName)
     local t = now()
+    -- Moving cancels eating/drinking: clear short cast beliefs immediately when walking away
+    if playerIsMoving() then
+        state.eatingBeliefUntil = 0
+        state.drinkingBeliefUntil = 0
+    end
     local eating = (t < state.eatingBeliefUntil)
     local drinking = (t < state.drinkingBeliefUntil)
 
@@ -1483,12 +1586,13 @@ function Consumables.GetSuggestions()
 
     local canUseCurves = addon.SupportsVitalCurves and addon.SupportsVitalCurves() or false
 
-    -- 1) Food (HP) and Drink/Water (Mana) — out of combat, standing still, not mounted.
-    --    Both can glow simultaneously!
-    --    When HP/Mana are Blizzard secret values (nil) on WoW Forever:
-    --      * Prefer official 12.0 C_CurveUtil alpha sink (exact % threshold in C++ engine!)
-    --      * Legacy fallback if curves unavailable: 20s post-combat + open bag.
-    if not env.inCombat and not env.moving and not env.mounted then
+    -- 1) Food (HP) and Drink/Water (Mana) — out of combat, standing still, not mounted,
+    --    and NEVER while actively healing yourself with class abilities (casting a heal
+    --    or while a self-heal HoT like Rejuvenation/Regrowth/Renew is ticking)!
+    --    Both Food and Drink can glow simultaneously (and while eating, only Drink may
+    --    still glow without ever interrupting eating).
+    local selfHealingNow = (not env.inCombat) and isSelfHealingWithAbilities(aurasByID, aurasByName) or false
+    if not env.inCombat and not env.moving and not env.mounted and not selfHealingNow then
         local tNow = now()
         local foodThreshold = cfg.foodThreshold or 50
         local foodNeeded, foodRule = false, nil
@@ -1646,6 +1750,7 @@ tracker:RegisterEvent("PLAYER_DEAD")
 tracker:RegisterEvent("PLAYER_REGEN_DISABLED")
 tracker:RegisterEvent("PLAYER_REGEN_ENABLED")
 tracker:RegisterUnitEvent("UNIT_AURA", "player")
+tracker:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
 tracker:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 tracker:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
 
@@ -1663,6 +1768,7 @@ tracker:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         invalidateAuraCache()
         state.eatingBeliefUntil = 0
         state.drinkingBeliefUntil = 0
+        state.selfHealingUntil = 0
         state.postCombatFoodUntil = 0
         state.postCombatDrinkUntil = 0
         wipe(state.usedItemUntil)
@@ -1673,20 +1779,26 @@ tracker:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         invalidateAuraCache()
         state.eatingBeliefUntil = 0
         state.drinkingBeliefUntil = 0
+        state.selfHealingUntil = 0
         state.postCombatFoodUntil = 0
         state.postCombatDrinkUntil = 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         local untilT = now() + POST_COMBAT_WINDOW
         state.postCombatFoodUntil = untilT
         state.postCombatDrinkUntil = untilT
-    elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_SENT" then
-        local unit = arg1
-        if unit ~= "player" then return end
+    elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_SENT" then
+        local u = safeStr(arg1)
+        if u ~= nil and u ~= "player" then return end
         local rawSpellID = (event == "UNIT_SPELLCAST_SENT") and arg4 or arg3
         local spellID = safeNum(rawSpellID, nil)
         local spellName = spellID and addon.SpellName and addon.SpellName(spellID) or nil
         local normName = spellName and normalizeText(spellName) or nil
         local t = now()
+
+        if isHealSpellCast(spellID, normName) then
+            state.selfHealingUntil = t + SELF_HEAL_SUPPRESS_WINDOW
+        end
+        if event == "UNIT_SPELLCAST_START" then return end
 
         if event == "UNIT_SPELLCAST_SUCCEEDED" then
             if spellID then state.lastCastByID[spellID] = t end

@@ -317,9 +317,9 @@ local function getUrgentCCBreakRacial()
     return { spellID = knownID, color = data.color or "Defensive" }
 end
 
-local function updateSuggestionDisplay(suggestion, module)
+local function updateSuggestionDisplay(suggestion, module, restingOnly)
     local suggestions = {}
-    local urgentRacial = getUrgentCCBreakRacial()
+    local urgentRacial = (not restingOnly) and getUrgentCCBreakRacial() or nil
     if urgentRacial then
         suggestions[#suggestions + 1] = urgentRacial
     end
@@ -336,7 +336,7 @@ local function updateSuggestionDisplay(suggestion, module)
             end
         end
     end
-    if addon.Equipment and type(addon.Equipment.GetSuggestions) == "function" then
+    if not restingOnly and addon.Equipment and type(addon.Equipment.GetSuggestions) == "function" then
         local ok, extras = pcall(addon.Equipment.GetSuggestions, module)
         if ok and type(extras) == "table" then
             for _, extra in ipairs(extras) do suggestions[#suggestions + 1] = extra end
@@ -456,13 +456,13 @@ frame:SetScript("OnUpdate", function(_, delta)
         return
     end
     playerMountedSuppressed = false
-    -- Enquanto o jogador estiver comendo ou bebendo fora de combate, suprime a
-    -- rotação de classe (para não interromper com aspectos/buffs/skills), mas
-    -- mantém o pipeline de Consumables para permitir comer E beber ao mesmo tempo.
-    if addon.Consumables and type(addon.Consumables.IsEatingOrDrinking) == "function" then
+    -- Enquanto o jogador estiver comendo ou bebendo fora de combate, suprime
+    -- rotação de classe, raciais, equipamentos e buffs para NUNCA interromper
+    -- a alimentação/hidratação (retoma imediatamente ao entrar em combate).
+    if not playerInCombat and addon.Consumables and type(addon.Consumables.IsEatingOrDrinking) == "function" then
         local okED, eatingOrDrinking = pcall(addon.Consumables.IsEatingOrDrinking)
         if okED and eatingOrDrinking then
-            updateSuggestionDisplay(nil, mod)
+            updateSuggestionDisplay(nil, mod, true)
             return
         end
     end
