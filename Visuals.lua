@@ -763,6 +763,7 @@ function Visuals.Clear()
         local inner = overlay._cfaInner or overlay
         if inner.pulse then inner.pulse:Stop() end
         overlay:SetAlpha(1)
+        if overlay._cfaOuter2 then overlay._cfaOuter2:SetAlpha(1) end
         overlay:Hide()
     end
     wipe(highlighted)
@@ -780,9 +781,11 @@ local function acquireButtonOverlay(btn, mode, rgb, width)
     local wantW = (mode == "flame" or mode == "lightning") and 0 or width
     if entry and entry.width == wantW and entry.frame then
         local outer = entry.frame
+        local outer2 = outer._cfaOuter2
         local inner = outer._cfaInner or outer
         recolorOverlay(inner, rgb)
         outer:SetAlpha(1)
+        if outer2 then outer2:SetAlpha(1); outer2:Show() end
         outer:Show()
         inner:Show()
         if inner.pulse then inner.pulse:Play() end
@@ -801,6 +804,11 @@ local function acquireButtonOverlay(btn, mode, rgb, width)
         outer:SetFrameStrata(btn:GetFrameStrata())
         outer:SetFrameLevel(btn:GetFrameLevel() + 10)
     end)
+    -- Nested second alpha-sink frame so two simultaneous C_CurveUtil rules
+    -- (e.g. player HP > 65% AND target HP <= 80%) multiply cleanly in C++!
+    local outer2 = CreateFrame("Frame", nil, outer)
+    outer2:SetAllPoints(outer)
+    outer2:EnableMouse(false)
     local inner
     if mode == "border" then
         inner = makeBorderOverlay(btn, rgb, width)
@@ -814,14 +822,15 @@ local function acquireButtonOverlay(btn, mode, rgb, width)
         local btnW = btn:GetWidth()
         inner = Visuals.DashRing(btn, btnW * 0.68, math.max(3, math.min(24, width * 0.5 + 3)), rgb, 14)
     end
-    -- Parent animated inner overlay under alpha-sink outer so C_CurveUtil SetAlpha multiplies cleanly
-    inner:SetParent(outer)
+    -- Parent animated inner overlay under alpha-sink outer2 -> outer so C_CurveUtil SetAlpha multiplies cleanly
+    inner:SetParent(outer2)
+    outer._cfaOuter2 = outer2
     outer._cfaInner = inner
     pool[mode] = { frame = outer, width = wantW }
     return outer
 end
 
-local function showButtons(buttons, reason, alphaRule)
+local function showButtons(buttons, reason, alphaRule, alphaRules)
     if not buttons or #buttons == 0 then return end
     local rgb
     if addon.db.useSingleColor then
@@ -831,30 +840,51 @@ local function showButtons(buttons, reason, alphaRule)
     end
     local mode = addon.db.visualMode or "circle"
     local width = math.max(0, math.min(60, tonumber(addon.db.borderWidth) or 12))
+    local hasMulti = type(alphaRules) == "table" and #alphaRules > 0
     for _, btn in ipairs(buttons) do
         if not highlighted[btn] then
             local outer = acquireButtonOverlay(btn, mode, rgb, width)
+            local outer2 = outer._cfaOuter2
             highlighted[btn] = outer
-            if type(alphaRule) == "table" and addon.ApplyCurveAlpha then
+            if hasMulti and addon.ApplyCurveAlpha then
+                local r1 = alphaRules[1]
+                if type(r1) == "table" then
+                    addon.ApplyCurveAlpha(outer, r1)
+                    activeAlphaBindings[#activeAlphaBindings + 1] = { frame = outer, rule = r1 }
+                else
+                    outer:SetAlpha(1)
+                end
+                if outer2 then
+                    local r2 = alphaRules[2]
+                    if type(r2) == "table" then
+                        addon.ApplyCurveAlpha(outer2, r2)
+                        activeAlphaBindings[#activeAlphaBindings + 1] = { frame = outer2, rule = r2 }
+                    else
+                        outer2:SetAlpha(1)
+                    end
+                end
+            elseif type(alphaRule) == "table" and addon.ApplyCurveAlpha then
                 addon.ApplyCurveAlpha(outer, alphaRule)
                 activeAlphaBindings[#activeAlphaBindings + 1] = { frame = outer, rule = alphaRule }
+                if outer2 then outer2:SetAlpha(1) end
             else
                 outer:SetAlpha(1)
+                if outer2 then outer2:SetAlpha(1) end
             end
         end
     end
 end
 
-local function showSpell(spellID, reason, alphaRule)
+local function showSpell(spellID, reason, alphaRule, alphaRules)
     if not spellID then return end
-    showButtons(Visuals.FindButtons(spellID), reason, alphaRule)
+    showButtons(Visuals.FindButtons(spellID), reason, alphaRule, alphaRules)
 end
 
-local function showItem(itemID, reason, highlightBags, alphaRule)
+local function showItem(itemID, reason, highlightBags, alphaRule, alphaRules)
     if not itemID then return end
-    showButtons(Visuals.FindItemButtons(itemID), reason, alphaRule)
+    showButtons(Visuals.FindItemButtons(itemID), reason, alphaRule, alphaRules)
     if highlightBags then
-        showButtons(Visuals.FindBagItemButtons(itemID), reason, alphaRule)
+        showButtons(Visuals.FindBagItemButtons(itemID), reason, alphaRule, alphaRules)
     end
 end
 
@@ -964,7 +994,20 @@ function Visuals.ShowMany(suggestions)
                 extraSig = tostring(suggestion.unit) .. ":" .. tostring(suggestion.urgent and "1" or "0") .. ":" .. table.concat(ptrs, ",")
             end
             local ruleSig = ""
-            if type(suggestion.alphaRule) == "table" then
+            if type(suggestion.alphaRules) == "table" and #suggestion.alphaRules > 0 then
+                local rParts = {}
+                for _, r in ipairs(suggestion.alphaRules) do
+                    if type(r) == "table" then
+                        rParts[#rParts + 1] = table.concat({
+                            tostring(r.kind or ""),
+                            tostring(r.unit or ""),
+                            tostring(r.mode or ""),
+                            tostring(r.threshold or ""),
+                        }, ",")
+                    end
+                end
+                ruleSig = table.concat(rParts, ";")
+            elseif type(suggestion.alphaRule) == "table" then
                 local r = suggestion.alphaRule
                 ruleSig = table.concat({
                     tostring(r.kind or ""),
@@ -994,11 +1037,11 @@ function Visuals.ShowMany(suggestions)
     for _, suggestion in ipairs(suggestions) do
         if type(suggestion) == "table" then
             if suggestion.kind == "item" then
-                showItem(suggestion.itemID, suggestion.color or suggestion.reason, suggestion.highlightBags, suggestion.alphaRule)
+                showItem(suggestion.itemID, suggestion.color or suggestion.reason, suggestion.highlightBags, suggestion.alphaRule, suggestion.alphaRules)
             elseif suggestion.kind == "unitframe" then
                 showUnitFrame(suggestion.unit, suggestion.color or suggestion.reason, suggestion.urgent)
             else
-                showSpell(suggestion.spellID, suggestion.color or suggestion.reason, suggestion.alphaRule)
+                showSpell(suggestion.spellID, suggestion.color or suggestion.reason, suggestion.alphaRule, suggestion.alphaRules)
             end
         end
     end

@@ -235,51 +235,65 @@ function Druid.RegisterCast(spellID)
     local friendlyPlayer = addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer()
     if sameFamily(id, 1126) or sameFamily(id, 21849) then
         if not friendlyOther then
-            Druid.buffBeliefs.mark_of_the_wild = { expires = now + 1800 }
+            Druid.buffBeliefs.mark_of_the_wild = { castAt = now, expires = now + 1800 }
         elseif friendlyPlayer then
-            Druid.allyBuffBeliefs.mark = { slot = targetBeliefSlot, expires = now + 3.0 }
+            Druid.allyBuffBeliefs.mark = { slot = targetBeliefSlot, castAt = now, expires = now + 3.0 }
         end
         return
     elseif sameFamily(id, 467) then
         if not friendlyOther then
-            Druid.buffBeliefs.thorns = { expires = now + 600 }
+            Druid.buffBeliefs.thorns = { castAt = now, expires = now + 600 }
         elseif friendlyPlayer then
-            Druid.allyBuffBeliefs.thorns = { slot = targetBeliefSlot, expires = now + 3.0 }
+            Druid.allyBuffBeliefs.thorns = { slot = targetBeliefSlot, castAt = now, expires = now + 3.0 }
+        end
+        return
+    elseif sameFamily(id, 774) then
+        if not friendlyOther then
+            Druid.buffBeliefs.rejuvenation = { castAt = now, expires = now + 10.5 }
+        elseif friendlyPlayer then
+            Druid.allyBuffBeliefs.rejuvenation = { slot = targetBeliefSlot, castAt = now, expires = now + 10.5 }
+        end
+        return
+    elseif sameFamily(id, 8936) then
+        if not friendlyOther then
+            Druid.buffBeliefs.regrowth = { castAt = now, expires = now + 12.0 }
+        elseif friendlyPlayer then
+            Druid.allyBuffBeliefs.regrowth = { slot = targetBeliefSlot, castAt = now, expires = now + 12.0 }
         end
         return
     elseif id == 2893 then
         if friendlyPlayer then
-            Druid.allyBuffBeliefs.abolish_poison = { slot = targetBeliefSlot, expires = now + 8.0 }
+            Druid.allyBuffBeliefs.abolish_poison = { slot = targetBeliefSlot, castAt = now, expires = now + 8.0 }
         else
-            Druid.buffBeliefs.abolish_poison = { expires = now + 8.0 }
+            Druid.buffBeliefs.abolish_poison = { castAt = now, expires = now + 8.0 }
         end
         return
     elseif id == 8946 then
         if friendlyPlayer then
-            Druid.allyBuffBeliefs.cure_poison = { slot = targetBeliefSlot, expires = now + 1.5 }
+            Druid.allyBuffBeliefs.cure_poison = { slot = targetBeliefSlot, castAt = now, expires = now + 1.5 }
         end
         return
     elseif id == 2782 then
         if friendlyPlayer then
-            Druid.allyBuffBeliefs.remove_curse = { slot = targetBeliefSlot, expires = now + 1.5 }
+            Druid.allyBuffBeliefs.remove_curse = { slot = targetBeliefSlot, castAt = now, expires = now + 1.5 }
         end
         return
     elseif id == 29166 then
         if friendlyPlayer then
-            Druid.allyBuffBeliefs.innervate = { slot = targetBeliefSlot, expires = now + 20.0 }
+            Druid.allyBuffBeliefs.innervate = { slot = targetBeliefSlot, castAt = now, expires = now + 20.0 }
         end
         return
     elseif sameFamily(id, 5217) then
-        Druid.buffBeliefs.tiger_fury = { expires = now + 6 }
+        Druid.buffBeliefs.tiger_fury = { castAt = now, expires = now + 6 }
         return
     elseif id == 22812 then
-        Druid.buffBeliefs.barkskin = { expires = now + 12 }
+        Druid.buffBeliefs.barkskin = { castAt = now, expires = now + 12 }
         return
     elseif id == 16864 then
-        Druid.buffBeliefs.omen_of_clarity = { expires = now + 600 }
+        Druid.buffBeliefs.omen_of_clarity = { castAt = now, expires = now + 600 }
         return
     elseif id == 17116 then
-        Druid.buffBeliefs.natures_swiftness = { expires = now + 15 }
+        Druid.buffBeliefs.natures_swiftness = { castAt = now, expires = now + 15 }
         return
     end
 
@@ -354,29 +368,48 @@ function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
 end
 
 function Druid.IsPlayerBuffActive(spellID, key, familyName)
-    local status
-    if familyName and addon.BuffLib and addon.BuffLib.Status then
-        local ok, result = pcall(addon.BuffLib.Status, addon.BuffLib, "player", familyName)
-        if ok and type(result) == "table" then
-            status = result
-            if status.present then return true end
+    local now = addon.SafeNumber(GetTime(), 0) or 0
+    local belief = Druid.buffBeliefs[key]
+    local hasBelief = type(belief) == "table" and now < belief.expires
+
+    if addon.InspectBuff then
+        local present, readable = addon.InspectBuff("player", spellID, familyName)
+        if present then return true end
+        if readable then
+            -- Player auras are readable (e.g. out of combat): allow a brief 0.7s latency
+            -- grace right after casting, then clear stale/expired beliefs immediately.
+            if hasBelief and belief.castAt and (now - belief.castAt) < 0.7 then
+                return true
+            end
+            Druid.buffBeliefs[key] = nil
+            return false
+        end
+    else
+        local status
+        if familyName and addon.BuffLib and addon.BuffLib.Status then
+            local ok, result = pcall(addon.BuffLib.Status, addon.BuffLib, "player", familyName)
+            if ok and type(result) == "table" then
+                status = result
+                if status.present then return true end
+            end
+        end
+        if addon.HasBuff("player", spellID) then return true end
+        local name = addon.SpellName(spellID)
+        if name and addon.Compat and addon.Compat.CheckBuff
+            and addon.Compat.CheckBuff(name, "player") then
+            return true
+        end
+        if status and status.readable then
+            if hasBelief and belief.castAt and (now - belief.castAt) < 0.7 then
+                return true
+            end
+            Druid.buffBeliefs[key] = nil
+            return false
         end
     end
 
-    if addon.HasBuff("player", spellID) then return true end
-    local name = addon.SpellName(spellID)
-    if name and addon.Compat and addon.Compat.CheckBuff
-        and addon.Compat.CheckBuff(name, "player") then
-        return true
-    end
-
-    local belief = Druid.buffBeliefs[key]
-    if status and status.readable then
-        Druid.buffBeliefs[key] = nil
-        return false
-    end
-    local now = addon.SafeNumber(GetTime(), 0) or 0
-    return type(belief) == "table" and now < belief.expires or false
+    if not hasBelief and belief then Druid.buffBeliefs[key] = nil end
+    return hasBelief
 end
 
 -- ---------------------------------------------------------------------------

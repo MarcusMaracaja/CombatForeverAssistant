@@ -403,6 +403,7 @@ local function updateSuggestionDisplay(suggestion, module)
             for _, candidate in ipairs(suggestions) do
                 if type(candidate) == "table" and candidate.kind ~= "item"
                     and type(candidate.spellID) == "number"
+                    and (not candidate.alphaRules)
                     and (not candidate.alphaRule or candidate.alphaRule.mode == "above")
                     and addon.KeyButton.ShowFor(candidate.spellID, true) then
                     keyShown = true

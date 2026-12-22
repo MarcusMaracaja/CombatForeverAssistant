@@ -77,18 +77,18 @@ local E = {
 
     ------------------------------------------------------------------ DRUID
     { family = "MarkOfTheWild", name = "Mark of the Wild", class = "DRUID", kind = "raid",
-      ranks = { 1126, 5232, 6756, 5234, 8907, 9884, 9885 }, tierBase = 0 }, -- aura IDs VERIFY
+      ranks = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 26990 }, tierBase = 0 }, -- aura IDs VERIFY
     { family = "MarkOfTheWild", name = "Gift of the Wild", class = "DRUID", kind = "raid",
-      ranks = { 21849, 21850 }, tierBase = 5 },
+      ranks = { 21849, 21850, 26991 }, tierBase = 5 },
 
     { family = "Thorns", name = "Thorns", class = "DRUID", kind = "raid",
-      ranks = { 467, 782, 1075, 8914, 9756, 9910 }, tierBase = 0 },
+      ranks = { 467, 782, 1075, 8914, 9756, 9910, 26992 }, tierBase = 0 },
 
     { family = "Rejuvenation", name = "Rejuvenation", class = "DRUID", kind = "hot",
-      ranks = { 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299 }, tierBase = 0 },
+      ranks = { 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299, 26981 }, tierBase = 0 },
 
     { family = "Regrowth", name = "Regrowth", class = "DRUID", kind = "hot",
-      ranks = { 8936, 8938, 8939, 8940, 8941, 9750, 9856, 9857, 9858 }, tierBase = 0 },
+      ranks = { 8936, 8938, 8939, 8940, 8941, 9750, 9856, 9857, 9858, 26980 }, tierBase = 0 },
 
     { family = "MoonkinAura", name = "Moonkin Aura", class = "DRUID", kind = "raid",
       ranks = { 24907 }, tierBase = 0 }, -- VERIFY in game (may be the shapeshift aura)
