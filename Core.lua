@@ -2135,6 +2135,10 @@ function addon:CheckIfSpellCastable(z)
     local baseName = stripRank(spellName)
     local knownID = addon.Compat and addon.Compat.ResolveKnownID and addon.Compat.ResolveKnownID(spellID) or spellID
 
+    if knownID and addon.IsPassiveSpell and addon.IsPassiveSpell(knownID) then
+        return fail("spell passiva")
+    end
+
     -- "Conhecida": o SFF NÃO bloqueia a rotação por ID (o ID do nó pode ser um
     -- rank que o jogador não tem mais no livro). Aqui: só bloqueia se o ID e o
     -- NOME forem simultaneamente desconhecidos (fail-open, igual ao SFF).
@@ -2647,6 +2651,13 @@ SlashCmdList["COMBATFOREVERASSISTANT"] = function(msg)
             addon.Consumables.DebugDump()
         else
             print("|cff44ddff[CFA]|r Consumables.DebugDump indisponível.")
+        end
+    elseif msg == "druid" or msg == "druida" then
+        local mod = addon.modules and addon.modules.DRUID
+        if mod and type(mod.DebugRotation) == "function" then
+            mod:DebugRotation()
+        else
+            print("|cff44ddff[CFA]|r Módulo Druid indisponível.")
         end
     elseif msg == "shaman" then
         local mod = addon.modules and addon.modules.SHAMAN

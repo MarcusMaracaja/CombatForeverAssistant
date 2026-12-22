@@ -15,7 +15,10 @@ local SELF_HEAL_THRESHOLD = 65        -- Heal self OOC when HP <= 65%; return to
 local ALLY_HEAL_SELF_MIN_HP = 65      -- Only heal a friendly player when Druid's own HP > 65%
 local ALLY_HEAL_TARGET_MAX_HP = 80    -- Friendly player considered injured at HP <= 80%
 local FORM_RESTORE_WINDOW = 20        -- Seconds to keep suggesting returning to previous form on land
+local SHAPESHIFT_MEMORY_GRACE = 15    -- Seconds to remember Cat/Bear/Moonkin after dropping to Humanoid to heal/buff
 local lastLandForm = nil
+local lastShapeshiftForm = nil        -- Last active CAT / BEAR / MOONKIN form (preserved across unshift-to-heal!)
+local leftShapeshiftAt = 0            -- Timestamp when player dropped from Cat/Bear/Moonkin into Humanoid
 local pendingRestoreForm = nil
 local pendingRestoreReason = nil      -- "water" | "buff" | "heal" | "ally"
 local pendingRestoreUntil = 0
@@ -26,7 +29,7 @@ local BUFF_RESTORE_SPELLS = {
     [1126] = true, [5232] = true, [6756] = true, [5234] = true, [8907] = true, [9884] = true, [9885] = true, [26990] = true, -- Mark of the Wild
     [21849] = true, [21850] = true, [26991] = true, -- Gift of the Wild
     [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true, [26992] = true, -- Thorns
-    [16864] = true, -- Omen of Clarity (cross-tree Balance 11-pt self-buff used by Feral/Balance hybrids)
+    [16864] = true, -- Omen of Clarity (if active spell on bar)
     [2893] = true, [8946] = true, [2782] = true, [29166] = true, -- Abolish/Cure Poison, Remove Curse, Innervate
     [20484] = true, [20739] = true, [20742] = true, [20747] = true, [20748] = true, [26994] = true, -- Rebirth
     [50769] = true, [50768] = true, [50767] = true, [50766] = true, [50765] = true, [50764] = true, [50763] = true, -- Revive
@@ -41,6 +44,66 @@ local HEAL_RESTORE_SPELLS = {
     [8903] = true, [9758] = true, [9888] = true, [9889] = true, [25297] = true, [26978] = true, [26979] = true, -- Healing Touch
     [18562] = true, -- Swiftmend
 }
+
+local HEAL_BASE_IDS = { 774, 8936, 5185, 18562 }
+local BUFF_BASE_IDS = { 1126, 21849, 467, 2893, 8946, 2782, 29166, 20484, 50769 }
+local restoreNamesCache = nil
+
+-- Classifies a cast spellID as "heal", "buff", or nil using BOTH exact rank IDs
+-- and localized base spell names (handles any custom WoW Forever rank spellIDs!).
+local function classifyRestoreSpell(sid)
+    if not sid then return nil end
+    if HEAL_RESTORE_SPELLS[sid] then return "heal" end
+    if BUFF_RESTORE_SPELLS[sid] then return "buff" end
+    local castName = addon.SpellName and addon.SpellName(sid)
+    if type(castName) ~= "string" or castName == "" then return nil end
+    local low = castName:lower()
+    if not restoreNamesCache then
+        restoreNamesCache = {}
+        for _, bid in ipairs(HEAL_BASE_IDS) do
+            local nm = addon.SpellName and addon.SpellName(bid)
+            if type(nm) == "string" and nm ~= "" then restoreNamesCache[nm:lower()] = "heal" end
+        end
+        for _, bid in ipairs(BUFF_BASE_IDS) do
+            local nm = addon.SpellName and addon.SpellName(bid)
+            if type(nm) == "string" and nm ~= "" then restoreNamesCache[nm:lower()] = "buff" end
+        end
+    end
+    return restoreNamesCache[low]
+end
+
+local function resolveRecentShapeshiftForm(nowT)
+    if pendingRestoreForm == "BEAR" or pendingRestoreForm == "CAT" or pendingRestoreForm == "MOONKIN" then
+        return pendingRestoreForm
+    end
+    if lastLandForm == "BEAR" or lastLandForm == "CAT" or lastLandForm == "MOONKIN" then
+        return lastLandForm
+    end
+    if (lastShapeshiftForm == "BEAR" or lastShapeshiftForm == "CAT" or lastShapeshiftForm == "MOONKIN")
+        and (leftShapeshiftAt == 0 or (nowT - leftShapeshiftAt) <= SHAPESHIFT_MEMORY_GRACE) then
+        return lastShapeshiftForm
+    end
+    return nil
+end
+
+local function armFormRestoreFromCast(sid, nowT)
+    local kind = classifyRestoreSpell(sid)
+    if not kind then return end
+    local isFriendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
+    local isFriendlyPlayer = addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer()
+    local onFriendlyNPC = isFriendlyOther and not isFriendlyPlayer
+    if onFriendlyNPC then return end
+    local prevForm = resolveRecentShapeshiftForm(nowT)
+    if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
+        pendingRestoreForm = prevForm
+        pendingRestoreUntil = nowT + FORM_RESTORE_WINDOW
+        if kind == "heal" then
+            pendingRestoreReason = isFriendlyPlayer and "ally" or "heal"
+        elseif pendingRestoreReason ~= "heal" then
+            pendingRestoreReason = "buff"
+        end
+    end
+end
 
 local function rememberFeralPreference(formKey)
     if formKey ~= "CAT" and formKey ~= "BEAR" then return end
@@ -67,6 +130,7 @@ tracker:RegisterEvent("PLAYER_TARGET_CHANGED")
 tracker:RegisterEvent("PLAYER_DEAD")
 tracker:RegisterEvent("SPELLS_CHANGED")
 tracker:RegisterEvent("PLAYER_TALENT_UPDATE")
+tracker:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
 tracker:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 pcall(tracker.RegisterEvent, tracker, "TRAIT_CONFIG_UPDATED")
 
@@ -79,28 +143,41 @@ tracker:SetScript("OnEvent", function(_, event, ...)
         pendingRestoreReason = nil
         wasInAquaticForm = false
         pendingRestoreUntil = 0
+        leftShapeshiftAt = 0
         runningSince = nil
         addon:InvalidateSpecTalentCache("DRUID")
     elseif event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE"
         or event == "TRAIT_CONFIG_UPDATED" then
         addon:InvalidateSpecTalentCache("DRUID")
+    elseif event == "UNIT_SPELLCAST_START" then
+        local unit, _, spellID = ...
+        local u = addon.SafeString and addon.SafeString(unit, nil) or nil
+        if u == nil or u == "player" then
+            local sid = addon.SafeNumber(spellID, nil)
+            local nowT = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
+            armFormRestoreFromCast(sid, nowT)
+        end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local unit, _, spellID = ...
-        if unit == "player" then
+        local u = addon.SafeString and addon.SafeString(unit, nil) or nil
+        if u == nil or u == "player" then
             local sid = addon.SafeNumber(spellID, nil)
             local nowT = (type(GetTime) == "function" and addon.SafeNumber(GetTime(), 0)) or 0
             if sid == 1066 then
                 wasInAquaticForm = true
                 pendingRestoreUntil = 0
                 if pendingRestoreForm == nil then
-                    if lastLandForm == "BEAR" or lastLandForm == "CAT"
-                        or lastLandForm == "MOONKIN" or lastLandForm == "HUMANOID" then
-                        pendingRestoreForm = lastLandForm
+                    local prev = resolveRecentShapeshiftForm(nowT)
+                    if prev then
+                        pendingRestoreForm = prev
+                    elseif lastLandForm == "HUMANOID" then
+                        pendingRestoreForm = "HUMANOID"
                     else
                         local cur = Druid.ActiveForm and Druid.ActiveForm()
                         if cur == "BEAR" or cur == "CAT" or cur == "MOONKIN" then
                             pendingRestoreForm = cur
                             lastLandForm = cur
+                            lastShapeshiftForm = cur
                         end
                     end
                     pendingRestoreReason = "water"
@@ -108,6 +185,8 @@ tracker:SetScript("OnEvent", function(_, event, ...)
             elseif sid == 5487 or sid == 9634 then
                 rememberFeralPreference("BEAR")
                 lastLandForm = "BEAR"
+                lastShapeshiftForm = "BEAR"
+                leftShapeshiftAt = 0
                 wasInAquaticForm = false
                 pendingRestoreForm = nil
                 pendingRestoreReason = nil
@@ -115,12 +194,16 @@ tracker:SetScript("OnEvent", function(_, event, ...)
             elseif sid == 768 then
                 rememberFeralPreference("CAT")
                 lastLandForm = "CAT"
+                lastShapeshiftForm = "CAT"
+                leftShapeshiftAt = 0
                 wasInAquaticForm = false
                 pendingRestoreForm = nil
                 pendingRestoreReason = nil
                 pendingRestoreUntil = 0
             elseif sid == 24858 or sid == 24907 then
                 lastLandForm = "MOONKIN"
+                lastShapeshiftForm = "MOONKIN"
+                leftShapeshiftAt = 0
                 wasInAquaticForm = false
                 pendingRestoreForm = nil
                 pendingRestoreReason = nil
@@ -131,25 +214,8 @@ tracker:SetScript("OnEvent", function(_, event, ...)
                 pendingRestoreForm = nil
                 pendingRestoreReason = nil
                 pendingRestoreUntil = 0
-            elseif sid and (BUFF_RESTORE_SPELLS[sid] or HEAL_RESTORE_SPELLS[sid]) then
-                -- After casting a self-buff/heal/dispel OR helping a friendly player,
-                -- remember to return to our previous shapeshift form (never triggers on friendly NPCs).
-                local isFriendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
-                local isFriendlyPlayer = addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer()
-                local onFriendlyNPC = isFriendlyOther and not isFriendlyPlayer
-                if not onFriendlyNPC then
-                    local prevForm = (pendingRestoreForm == "BEAR" or pendingRestoreForm == "CAT" or pendingRestoreForm == "MOONKIN")
-                        and pendingRestoreForm or lastLandForm
-                    if prevForm == "BEAR" or prevForm == "CAT" or prevForm == "MOONKIN" then
-                        pendingRestoreForm = prevForm
-                        pendingRestoreUntil = nowT + FORM_RESTORE_WINDOW
-                        if HEAL_RESTORE_SPELLS[sid] then
-                            pendingRestoreReason = isFriendlyPlayer and "ally" or "heal"
-                        else
-                            pendingRestoreReason = "buff"
-                        end
-                    end
-                end
+            elseif sid then
+                armFormRestoreFromCast(sid, nowT)
             end
             pcall(Druid.RegisterCast, spellID)
         end
@@ -832,26 +898,48 @@ local function selfHealSuggestion(env)
     return sug, needCurve
 end
 
+local function isSpellOnVisibleBar(spellID)
+    if not spellID then return false end
+    if addon.Visuals and type(addon.Visuals.FindButtons) == "function" then
+        local btns = addon.Visuals.FindButtons(spellID)
+        if type(btns) == "table" and #btns > 0 then return true end
+    end
+    return false
+end
+
+local function isSpellOnAnyBar(spellID)
+    if not spellID then return false end
+    if isSpellOnVisibleBar(spellID) then return true end
+    if type(addon.FindActionSlot) == "function" and addon:FindActionSlot(spellID) ~= nil then
+        return true
+    end
+    return false
+end
+
 local function needsAnyExtraBuff()
-    -- Omen of Clarity (16864, Balance 11-pt talent) is self-only: safe even when targeting an NPC!
+    local friendlyOther = addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther()
+    -- 1) Primary self-buffs first: Mark of the Wild (1126) & Thorns (467).
+    -- Never recommend targetable self-buffs while targeting a friendly NPC or another ally
+    -- (pressing the spell would cast it on them instead of the player and loop).
+    if not friendlyOther then
+        if Druid:IsExtraSuggestionEnabled("mark")
+            and not Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild") then
+            local s = trySuggestSelfSpell(1126, "Utility", true)
+            if s and isSpellOnAnyBar(s.spellID) then return s end
+        end
+        if Druid:IsExtraSuggestionEnabled("thorns")
+            and not Druid.IsPlayerBuffActive(467, "thorns", "Thorns") then
+            local s = trySuggestSelfSpell(467, "Utility", true)
+            if s and isSpellOnAnyBar(s.spellID) then return s end
+        end
+    end
+    -- 2) Omen of Clarity (16864): on WoW Forever it may be a passive talent (no cast/aura),
+    -- so ONLY suggest it when it is genuinely active (not passive) AND placed on a visible bar!
     if addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(16864) == true
+        and not (addon.IsPassiveSpell and addon.IsPassiveSpell(16864))
+        and isSpellOnVisibleBar(16864)
         and not Druid.IsPlayerBuffActive(16864, "omen_of_clarity") then
         local s = trySuggestSelfSpell(16864, "Utility", true)
-        if s then return s end
-    end
-    -- Never recommend targetable self-buffs while targeting a friendly NPC or another ally:
-    -- pressing the spell would cast it on the NPC instead of on the player and loop.
-    if addon.TargetIsFriendlyOther and addon.TargetIsFriendlyOther() then
-        return nil
-    end
-    if Druid:IsExtraSuggestionEnabled("mark")
-        and not Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild") then
-        local s = trySuggestSelfSpell(1126, "Utility", true)
-        if s then return s end
-    end
-    if Druid:IsExtraSuggestionEnabled("thorns")
-        and not Druid.IsPlayerBuffActive(467, "thorns", "Thorns") then
-        local s = trySuggestSelfSpell(467, "Utility", true)
         if s then return s end
     end
     return nil
@@ -864,10 +952,14 @@ local function smartFormAndExtraSuggestion(env)
     local favForm = Druid.GetFavoriteFeralForm()
     local favSpellID = formRestoreSpellID(favForm)
 
-    -- Always keep lastLandForm fresh BEFORE any early returns, and NEVER overwrite it
-    -- with HUMANOID while a water/buff/heal restore is still pending!
+    -- Always keep lastLandForm & lastShapeshiftForm fresh BEFORE any early returns.
+    -- When dropping from Cat/Bear/Moonkin to Humanoid (e.g. unshifting to heal or buff),
+    -- preserve lastShapeshiftForm for SHAPESHIFT_MEMORY_GRACE seconds so casting a
+    -- heal/buff ALWAYS knows which form to return to!
     if form == "BEAR" or form == "CAT" or form == "MOONKIN" then
         lastLandForm = form
+        lastShapeshiftForm = form
+        leftShapeshiftAt = 0
         if pendingRestoreForm == form then
             wasInAquaticForm = false
             pendingRestoreForm = nil
@@ -875,7 +967,12 @@ local function smartFormAndExtraSuggestion(env)
             pendingRestoreUntil = 0
         end
     elseif form == "HUMANOID" and not wasInAquaticForm and pendingRestoreForm == nil and not swimming then
-        lastLandForm = "HUMANOID"
+        if lastShapeshiftForm ~= nil and leftShapeshiftAt == 0 then
+            leftShapeshiftAt = now
+        end
+        if lastShapeshiftForm == nil or (now - leftShapeshiftAt) > SHAPESHIFT_MEMORY_GRACE then
+            lastLandForm = "HUMANOID"
+        end
     end
 
     if form == "AQUATIC" then
@@ -1266,15 +1363,47 @@ function Druid:DebugRotation()
     if addon.Compat and addon.Compat.UsableSpell and markName then
         markUsable, markNoPower = addon.Compat.UsableSpell(markName, markID)
     end
+    local thornsID = (addon.Compat and addon.Compat.HighestKnownSpellID and addon.Compat.HighestKnownSpellID(467)) or 467
+    local omenPassive = addon.IsPassiveSpell and addon.IsPassiveSpell(16864) or false
+    local omenKnown = addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(16864) or false
     print(string.format(
-        "|cff44ddff[CFA dbg]|r restore: lastLand=%s pending=%s reason=%s wasAquatic=%s | buffs: mark=%s(ok=%s u=%s np=%s r=%s) thorns=%s omen=%s | allyPlayer=%s",
-        tostring(lastLandForm), tostring(pendingRestoreForm), tostring(pendingRestoreReason),
-        tostring(wasInAquaticForm),
-        tostring(Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild")),
-        tostring(markOK), tostring(markUsable), tostring(markNoPower), tostring(markDbg.reason or "OK"),
-        tostring(Druid.IsPlayerBuffActive(467, "thorns", "Thorns")),
-        tostring(Druid.IsPlayerBuffActive(16864, "omen_of_clarity")),
+        "|cff44ddff[CFA dbg]|r restore: lastLand=%s lastShift=%s pending=%s reason=%s wasAquatic=%s | allyPlayer=%s",
+        tostring(lastLandForm), tostring(lastShapeshiftForm), tostring(pendingRestoreForm),
+        tostring(pendingRestoreReason), tostring(wasInAquaticForm),
         tostring(addon.TargetIsFriendlyOtherPlayer and addon.TargetIsFriendlyOtherPlayer())))
+    print(string.format(
+        "|cff44ddff[CFA dbg]|r buffs: mark=%s(id=%s ok=%s u=%s np=%s bar=%s vis=%s r=%s) thorns=%s(id=%s bar=%s) omen=(known=%s passive=%s vis=%s)",
+        tostring(Druid.IsPlayerBuffActive(1126, "mark_of_the_wild", "MarkOfTheWild")),
+        tostring(markID), tostring(markOK), tostring(markUsable), tostring(markNoPower),
+        tostring(isSpellOnAnyBar(markID)), tostring(isSpellOnVisibleBar(markID)), tostring(markDbg.reason or "OK"),
+        tostring(Druid.IsPlayerBuffActive(467, "thorns", "Thorns")),
+        tostring(thornsID), tostring(isSpellOnAnyBar(thornsID)),
+        tostring(omenKnown), tostring(omenPassive), tostring(isSpellOnVisibleBar(16864))))
+    local curSug = self:GetSuggestion()
+    if curSug then
+        local function fmtRule(s)
+            if type(s.alphaRules) == "table" then
+                local parts = {}
+                for _, r in ipairs(s.alphaRules) do
+                    parts[#parts + 1] = string.format("%s:%s:%s%s", tostring(r.unit), tostring(r.kind), tostring(r.mode), tostring(r.threshold))
+                end
+                return "[" .. table.concat(parts, "&") .. "]"
+            elseif type(s.alphaRule) == "table" then
+                local r = s.alphaRule
+                return string.format("[%s:%s:%s%s]", tostring(r.unit), tostring(r.kind), tostring(r.mode), tostring(r.threshold))
+            end
+            return ""
+        end
+        local parts = { string.format("%s(%s)%s", tostring(addon.SpellName(curSug.spellID)), tostring(curSug.spellID), fmtRule(curSug)) }
+        if type(curSug.additional) == "table" then
+            for _, a in ipairs(curSug.additional) do
+                parts[#parts + 1] = string.format("%s(%s)%s", tostring(addon.SpellName(a.spellID)), tostring(a.spellID), fmtRule(a))
+            end
+        end
+        print("|cff44ddff[CFA dbg]|r GetSuggestion -> " .. table.concat(parts, " + "))
+    else
+        print("|cff44ddff[CFA dbg]|r GetSuggestion -> nil")
+    end
     local nodes = self:GetEffectiveNodes(specKey) or {}
     for _, node in ipairs(nodes) do
         local condOK = node.enabled ~= false and addon.NodeConditionPass(self, env, node, true)

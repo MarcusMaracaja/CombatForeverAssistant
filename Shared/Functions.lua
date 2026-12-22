@@ -86,6 +86,19 @@ function addon.SpellKnown(nameOrID)
     return false
 end
 
+function addon.IsPassiveSpell(spellID)
+    if type(spellID) ~= "number" then return false end
+    if C_Spell and type(C_Spell.IsSpellPassive) == "function" then
+        local ok, p = pcall(C_Spell.IsSpellPassive, spellID)
+        if ok and addon.SafeBoolean(p, false) == true then return true end
+    end
+    if type(IsPassiveSpell) == "function" then
+        local ok, p = pcall(IsPassiveSpell, spellID)
+        if ok and addon.SafeBoolean(p, false) == true then return true end
+    end
+    return false
+end
+
 function addon.IsOnCooldown(name, id)
     local known = id or addon.SpellIDFromName(name)
     if not known then return false end
