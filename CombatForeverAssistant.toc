@@ -4,7 +4,7 @@
 ## Notes-ptBR: Assistente visual de rotação, cura em grupo e consumíveis para o WoW Forever: destaca habilidades recomendadas, aliados feridos e itens sem nunca clicar ou conjurar por você. (Beta)
 ## IconTexture: Interface\AddOns\CombatForeverAssistant\Textures\CFA_Minimap.tga
 ## Author: Marcus Maracajá
-## Version: 0.6.0-beta
+## Version: 0.7.0-beta
 ## X-Curse-Project-ID: 1845756
 ## SavedVariables: CombatForeverAssistantDB
 ## SavedVariablesPerCharacter: CombatForeverAssistantCharDB
