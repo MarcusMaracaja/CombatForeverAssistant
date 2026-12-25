@@ -186,6 +186,8 @@ local targetBeliefSlot = 0
 Druid.buffBeliefs = {}
 Druid.targetBeliefs = {}
 Druid.allyBuffBeliefs = {}
+Druid.targetHasBeenRipped = false
+Druid.lastObservedCombo = 0
 
 local DOT_INFO = {
     [1079]  = { key = "rip", duration = 12, isFinisher = true },
@@ -208,12 +210,16 @@ function Druid.OnTargetChanged()
     targetBeliefSlot = targetBeliefSlot + 1
     wipe(Druid.targetBeliefs)
     wipe(Druid.allyBuffBeliefs)
+    Druid.targetHasBeenRipped = false
+    Druid.lastObservedCombo = 0
 end
 
 function Druid.ClearAllBeliefs()
     wipe(Druid.buffBeliefs)
     wipe(Druid.targetBeliefs)
     wipe(Druid.allyBuffBeliefs)
+    Druid.targetHasBeenRipped = false
+    Druid.lastObservedCombo = 0
 end
 
 function Druid.IsAllyBuffBeliefActive(key)
@@ -299,12 +305,18 @@ function Druid.RegisterCast(spellID)
 
     for baseID, info in pairs(DOT_INFO) do
         if sameFamily(id, baseID) then
-            Druid.targetBeliefs[info.key] = {
+            local entry = {
                 slot = targetBeliefSlot,
                 castAt = now,
                 expires = now + info.duration,
                 isFinisher = info.isFinisher == true,
             }
+            if info.key == "rip" then
+                entry.castCombo = math.max(Druid.lastObservedCombo or 3, 3)
+                entry.prevRipped = Druid.targetHasBeenRipped == true
+                Druid.targetHasBeenRipped = true
+            end
+            Druid.targetBeliefs[info.key] = entry
             return
         end
     end
@@ -314,9 +326,9 @@ end
 -- so another Druid's Rip/Rake/Moonfire is never mistaken for ours).
 -- Also detects misses/dodges/parries:
 --   1) When target auras are readable, clears any belief not confirmed after 0.7s.
---   2) For Rip (5-CP finisher), even if target auras are secret in combat, if combo points
---      stay at >= 5 between 0.35s and 1.8s after cast, the finisher missed/dodged/parried
---      (combo points were refunded) -> immediately clears belief so Rip glows again!
+--   2) For Rip (3-5 CP finisher), even if target auras are secret in combat, if combo points
+--      stay at >= castCombo between 0.35s and 1.8s after cast, the finisher missed/dodged/parried
+--      (combo points were refunded) -> immediately clears belief and restores prevRipped!
 function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
     local now = addon.SafeNumber(GetTime(), 0) or 0
     local belief = Druid.targetBeliefs[key]
@@ -330,6 +342,7 @@ function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
     if addon.InspectDebuff then
         local present, readable = addon.InspectDebuff("target", spellID, requirePlayer == true)
         if present then
+            if key == "rip" then Druid.targetHasBeenRipped = true end
             return true
         end
         if readable then
@@ -338,16 +351,24 @@ function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
             if hasBelief and belief.castAt and (now - belief.castAt) < 0.7 then
                 return true
             end
-            if belief then Druid.targetBeliefs[key] = nil end
+            if belief then
+                if key == "rip" and belief.castAt and (now - belief.castAt) <= 2.5 then
+                    -- Rip never landed (missed/dodged/parried/immune) -> restore prior ripped flag!
+                    Druid.targetHasBeenRipped = (belief.prevRipped == true)
+                end
+                Druid.targetBeliefs[key] = nil
+            end
             return false
         end
     else
         local name = addon.SpellName(spellID)
         if name and addon.Compat and addon.Compat.CheckDebuff
             and addon.Compat.CheckDebuff(name, "target", requirePlayer == true) then
+            if key == "rip" then Druid.targetHasBeenRipped = true end
             return true
         end
         if addon.HasDebuff("target", spellID, requirePlayer == true) then
+            if key == "rip" then Druid.targetHasBeenRipped = true end
             return true
         end
     end
@@ -356,8 +377,12 @@ function Druid.IsTargetDebuffActive(spellID, key, requirePlayer, currentCombo)
     if hasBelief then
         if belief.isFinisher and belief.castAt then
             local dt = now - belief.castAt
-            if dt >= 0.35 and dt <= 1.8 and type(currentCombo) == "number" and currentCombo >= 5 then
-                -- Rip did NOT consume our 5 combo points -> missed / dodged / parried!
+            local needCP = belief.castCombo or 5
+            if dt >= 0.35 and dt <= 1.8 and type(currentCombo) == "number" and currentCombo >= needCP then
+                -- Rip did NOT consume our combo points -> missed / dodged / parried!
+                if key == "rip" then
+                    Druid.targetHasBeenRipped = (belief.prevRipped == true)
+                end
                 Druid.targetBeliefs[key] = nil
                 return false
             end
@@ -448,8 +473,8 @@ P["bal_enemy"] = {
     fn = function(env) return env.hasActiveEnemy and (env.form == "HUMANOID" or env.form == "MOONKIN") end,
 }
 P["bal_needs_faerie_fire"] = {
-    label = LBL("Sem Fogo Feérico", "Faerie Fire missing"),
-    fn = function(env) return P["bal_enemy"].fn(env) and not env.targetDebuffFaerieFire end,
+    label = LBL("Sem Fogo Feérico (em combate)", "Faerie Fire missing (in combat)"),
+    fn = function(env) return P["bal_enemy"].fn(env) and env.inCombat and not env.targetDebuffFaerieFire end,
 }
 P["bal_needs_insect_swarm"] = {
     label = LBL("Sem Enxame de Insetos", "Insect Swarm missing"),
@@ -551,22 +576,30 @@ P["cat_needs_faerie_fire"] = {
     label = LBL("Gato: sem Fogo Feérico (em combate, não furtivo)", "Cat: Faerie Fire missing (in combat, not stealthed)"),
     fn = function(env) return inCatEnemy(env) and env.inCombat and not env.isStealthed and not env.targetDebuffFaerieFire end,
 }
+local function catRipCap(env)
+    if env.canUseRip and not env.targetDebuffRip and (env.ripRequiredCP or 5) < 5 then
+        return env.ripRequiredCP
+    end
+    return 5
+end
+
 P["cat_needs_mangle"] = {
     label = LBL("Gato: sem Destroçar", "Cat: Mangle missing"),
     fn = function(env)
-        return inCatMelee(env) and (env.combo or 0) < 5 and not env.targetDebuffMangleCat
+        return inCatMelee(env) and (env.combo or 0) < catRipCap(env) and not env.targetDebuffMangleCat
     end,
 }
 P["cat_needs_rake"] = {
     label = LBL("Gato: sem Estraçalhar (Rake)", "Cat: Rake missing"),
     fn = function(env)
-        return inCatMelee(env) and (env.combo or 0) < 5 and not env.targetDebuffRake
+        return inCatMelee(env) and (env.combo or 0) < catRipCap(env) and not env.targetDebuffRake
     end,
 }
 P["cat_needs_rip"] = {
-    label = LBL("Gato: 5 pontos de combo, sem Rasgar (Rip)", "Cat: 5 combo points, Rip missing"),
+    label = LBL("Gato: Rasgar (5 CP boss/renovação; 3 CP inicial em mobs/PvP)", "Cat: Rip (5 CP boss/renew; 3 CP opener on mobs/PvP)"),
     fn = function(env)
-        return inCatMelee(env) and (env.combo or 0) >= 5
+        local needCP = env.ripRequiredCP or 5
+        return inCatMelee(env) and (env.combo or 0) >= needCP
             and not env.targetDebuffRip
             and (not env.targetHP or env.targetHP > 20)
     end,

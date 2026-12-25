@@ -406,6 +406,38 @@ local function resolveDruidMeleeRange(hasEnemy, isBear, isCat)
     return false
 end
 
+local function isBossTarget()
+    if not UnitExists("target") then return false end
+    -- Enemy players (PvP) are never bosses: apply Rip at 3 CP first, renew at 5 CP!
+    if type(UnitIsPlayer) == "function" then
+        local okP, isP = pcall(UnitIsPlayer, "target")
+        if okP and addon.SafeBoolean(isP, false) == true then return false end
+    end
+    local cls = nil
+    if type(UnitClassification) == "function" then
+        local okC, c = pcall(UnitClassification, "target")
+        if okC then cls = addon.SafeString(c, nil) end
+    end
+    if cls == "worldboss" then return true end
+    local tLvl = readNum(UnitLevel, "target")
+    if tLvl ~= nil and tLvl < 0 then return true end -- Skull (??) boss
+    if cls == "elite" or cls == "rareelite" then
+        local pLvl = readNum(UnitLevel, "player")
+        local inInst = false
+        if type(IsInInstance) == "function" then
+            local okI, isIn, instType = pcall(IsInInstance)
+            if okI and addon.SafeBoolean(isIn, false) == true
+                and (instType == "party" or instType == "raid") then
+                inInst = true
+            end
+        end
+        if inInst and tLvl and pLvl and tLvl >= (pLvl + 2) then
+            return true
+        end
+    end
+    return false
+end
+
 function Druid:BuildEnv(specKey)
     local hasEnemy = addon.UnitTargetExistsAndAttackable()
     local form = Druid.ActiveForm()
@@ -434,6 +466,7 @@ function Druid:BuildEnv(specKey)
         if combo == nil then combo = readNum(GetComboPoints, "player") end
         if combo == nil then combo = readNum(UnitPower, "player", 4) end
         combo = combo or 0
+        if combo > 0 then Druid.lastObservedCombo = combo end
     end
 
     local inMelee = resolveDruidMeleeRange(hasEnemy, isBear, isCat)
@@ -443,6 +476,16 @@ function Druid:BuildEnv(specKey)
 
     local ffActive = hasEnemy and (isCaster or isCat or isBear)
         and Druid.IsTargetDebuffActive(770, "faerie_fire", false) or false
+    local ripActive = hasEnemy and isCat and Druid.IsTargetDebuffActive(1079, "rip", true, combo) or false
+    local targetIsBoss = hasEnemy and isBossTarget() or false
+    local ripAlreadyApplied = Druid.targetHasBeenRipped == true
+    -- Rip CP rule:
+    --   * Boss fights: always 5 CP
+    --   * Non-boss mobs (fast-dying fights) and PvP players: open bleed at 3 CP, renew ONLY at 5 CP!
+    local ripRequiredCP = (targetIsBoss or ripAlreadyApplied) and 5 or 3
+    local ripDisabled = self.GetRotationDisabled and self:GetRotationDisabled("FER")
+    local canUseRip = (addon.Compat and addon.Compat.SpellKnown and addon.Compat.SpellKnown(1079) == true)
+        and not (ripDisabled and ripDisabled["rip"]) or false
 
     local env = {
         spec = specKey,
@@ -454,6 +497,10 @@ function Druid:BuildEnv(specKey)
         rage = isBear and readNum(UnitPower, "player", 1) or nil,
         energy = isCat and readNum(UnitPower, "player", 3) or nil,
         combo = isCat and (combo or 0) or 0,
+        targetIsBoss = targetIsBoss,
+        targetHasBeenRipped = ripAlreadyApplied,
+        ripRequiredCP = ripRequiredCP,
+        canUseRip = canUseRip,
         hasActiveEnemy = hasEnemy,
         inCombat = inCombat("player"),
         isMoving = playerIsMoving(),
@@ -480,7 +527,7 @@ function Druid:BuildEnv(specKey)
 
         -- Debuffs (API HARMFUL|PLAYER + slot belief with miss-reconciliation) — only scan debuffs relevant to current form
         targetDebuffRake = hasEnemy and isCat and Druid.IsTargetDebuffActive(1822, "rake", true, combo) or false,
-        targetDebuffRip = hasEnemy and isCat and Druid.IsTargetDebuffActive(1079, "rip", true, combo) or false,
+        targetDebuffRip = ripActive,
         targetDebuffMoonfire = hasEnemy and isCaster and Druid.IsTargetDebuffActive(8921, "moonfire", true) or false,
         targetDebuffInsectSwarm = hasEnemy and isCaster and Druid.IsTargetDebuffActive(5570, "insect_swarm", true) or
             false,
@@ -1213,8 +1260,8 @@ local function applyCatExecuteCurves(rotation, env)
     local cp = env.combo or 0
     local ripCutoff, earlyBiteCutoff = druidTargetExecuteCutoffs(env)
 
-    -- 1) At 5 CP when Rip was chosen: Rip glows while target HP > ripCutoff;
-    --    Ferocious Bite automatically takes over when target HP <= ripCutoff!
+    -- 1) When Rip was chosen (at 3 CP opener on mobs/PvP, or 5 CP on bosses/renew):
+    --    Rip glows while target HP > ripCutoff; Ferocious Bite automatically takes over when target HP <= ripCutoff!
     if isSpellInFamily(rotation.spellID, 1079) then
         local bite = tryBuildCatAbility(22568, "Damage")
         if bite then
@@ -1346,11 +1393,13 @@ function Druid:DebugRotation()
     local specKey, source = self:DetectSpec()
     local env = self:BuildEnv(specKey)
     print(string.format(
-        "|cff44ddff[CFA dbg]|r Druid spec=%s (%s) | forma=%s | stealth=%s | swim=%s | move=%s | inimigo=%s | combate=%s | mana=%s | energia=%s | raiva=%s | cp=%s | enemies=%s aoe=%s | lostAggro=%s | castInt=%s",
+        "|cff44ddff[CFA dbg]|r Druid spec=%s (%s) | forma=%s | stealth=%s | swim=%s | move=%s | inimigo=%s | combate=%s | mana=%s | energia=%s | raiva=%s | cp=%s (ripCP=%s boss=%s ripped=%s) | enemies=%s aoe=%s | lostAggro=%s | castInt=%s",
         tostring(specKey), tostring(source), tostring(env.form), tostring(env.isStealthed),
         tostring(playerIsSwimming()), tostring(env.isMoving), tostring(env.hasActiveEnemy),
         tostring(env.inCombat), tostring(env.manaPct), tostring(env.energy),
-        tostring(env.rage), tostring(env.combo), tostring(env.enemyCount), tostring(env.isAoE),
+        tostring(env.rage), tostring(env.combo), tostring(env.ripRequiredCP),
+        tostring(env.targetIsBoss), tostring(env.targetHasBeenRipped),
+        tostring(env.enemyCount), tostring(env.isAoE),
         tostring(env.lostAggro), tostring(env.targetInterruptible)))
     local markDbg = {}
     local markID = (addon.Compat and addon.Compat.HighestKnownSpellID and addon.Compat.HighestKnownSpellID(1126)) or 1126
